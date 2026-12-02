@@ -128,6 +128,10 @@ async function waitText(read, selector, expected) {
 }
 
 async function screenshot(client, filename) {
+  await client.call('Runtime.evaluate', {
+    expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    awaitPromise: true,
+  });
   const { cssContentSize: { width, height } } = await client.call('Page.getLayoutMetrics');
   const image = await client.call('Page.captureScreenshot', {
     format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 },
