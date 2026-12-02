@@ -21,6 +21,7 @@
   const pct1 = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const dateShort = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
   const dateLong = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  const rangeText = (formatter, from, to) => formatter.formatRange(from, to).replace(/\s*[–—]\s*/, '-');
 
   const DAY = 86400000;
   const dateFrom = (value) => new Date(`${value}T00:00:00Z`);
@@ -312,7 +313,7 @@
     if (!m) return;
     byId('trend-badge').textContent = m.label;
     byId('trend-panel').setAttribute('aria-labelledby', `trend-tab-${metricIndex}`);
-    const range = dates.length ? dateShort.formatRange(dateFrom(dates[0]), dateFrom(dates.at(-1))) : 'No reporting dates available';
+    const range = dates.length ? rangeText(dateShort, dateFrom(dates[0]), dateFrom(dates.at(-1))) : 'No reporting dates available';
     byId('trend-subtitle').textContent = m.key === 'p95'
       ? `Daily median of reported p95 values · ${range}`
       : `Daily values · ${range}`;
@@ -524,7 +525,7 @@
     if (investigation) {
       card.classList.remove('neutral');
       byId('signal-title').textContent = `${serviceLabel(investigation.service)} error rate is rising`;
-      const describe = ({ from, to, errorRate }) => `${pct.format(errorRate)} on ${dateShort.formatRange(dateFrom(from), dateFrom(to))}`;
+      const describe = ({ from, to, errorRate }) => `${pct.format(errorRate)} on ${rangeText(dateShort, dateFrom(from), dateFrom(to))}`;
       byId('signal-copy').textContent = `Error rate increased from ${describe(investigation.previous)} to ${describe(investigation.current)}.`;
       byId('signal-big').innerHTML = `+${(investigation.difference * 100).toFixed(2)}<span>pts</span>`;
       byId('signal-dots').hidden = false;
@@ -861,7 +862,7 @@
     const { from, to } = snapshot.range;
     const hasDates = dates.length > 0;
     const month = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
-    const reportingRange = hasDates ? dateLong.formatRange(dateFrom(from), dateFrom(to)) : 'No reporting dates available';
+    const reportingRange = hasDates ? rangeText(dateLong, dateFrom(from), dateFrom(to)) : 'No reporting dates available';
     const serviceCount = `${snapshot.services.length} ${snapshot.services.length === 1 ? 'service' : 'services'}`;
     byId('page-eyebrow').textContent = hasDates ? `Operations review · ${month.format(dateFrom(to))}` : 'Operations review';
     byId('page-subtitle').textContent = `${serviceCount} · ${reportingRange}`;
@@ -869,9 +870,9 @@
     byId('data-through').hidden = !hasDates;
     if (hasDates) byId('data-through').textContent = `Snapshot through ${dateLong.format(dateFrom(to))}`;
     byId('week-prev-range').textContent = dates.length >= 14
-      ? dateShort.formatRange(dateFrom(dates.at(-14)), dateFrom(dates.at(-8))) : '—';
+      ? rangeText(dateShort, dateFrom(dates.at(-14)), dateFrom(dates.at(-8))) : '—';
     byId('week-cur-range').textContent = dates.length >= 14
-      ? dateShort.formatRange(dateFrom(dates.at(-7)), dateFrom(to)) : '—';
+      ? rangeText(dateShort, dateFrom(dates.at(-7)), dateFrom(to)) : '—';
     byId('donut-subtitle').textContent = hasDates ? `Share of ${dates.length}-day requests by service` : 'Share of requests by service';
 
     select.replaceChildren(new Option('All services', 'all'));

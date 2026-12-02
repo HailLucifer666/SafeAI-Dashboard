@@ -1,39 +1,54 @@
-# Morning Brief
+# Fleet Health
 
-Morning Brief is a service health dashboard for an operations lead reviewing the supplied October 2026 usage snapshot. It opens on the fleet and lets you select a service to inspect its metrics and daily records.
+A service health dashboard for the October 2026 usage snapshot. It opens on the fleet and narrows to one service.
 
-## Run locally
+![Fleet Health dashboard](screenshot.jpg)
 
-From the project directory, use Node.js 24 or later and npm. The app uses the Node standard library and plain HTML, CSS, and JavaScript. It requires no dependency installation.
+## The one decision
+
+The page answers one question in under a minute: where is the fleet getting worse? The finding card names the service, the size and direction of the change, and links to that service's records. The rest of the page supports the answer: fleet totals, a daily trend, the week-over-week comparison, the request distribution, data quality, the heatmap, and the raw records.
+
+## Run
+
+Use Node.js 24 or later. The app uses the Node standard library and plain HTML, CSS, and JavaScript, with no dependencies to install.
 
 ```sh
 npm start
 ```
 
-Open [Morning Brief](http://127.0.0.1:3000). In PowerShell, use `npm.cmd start` and `npm.cmd test` if a different launcher intercepts `npm`.
+Open [Fleet Health](http://127.0.0.1:3000). In PowerShell, use `npm.cmd start` and `npm.cmd test` if another launcher intercepts `npm`.
 
-## Read the dashboard
+## What the page shows
 
-- Use **Filter by service** to update requests, errors, error rate, recorded spend, and the daily records. Select **All services** to reset. Coverage and data quality are labeled fleet-wide where shown across all services.
-- Switch the daily trend among requests, error rate, p95 latency, and spend. The latency trend shows the median of the available reported p95 values for each day.
-- Use the request distribution and daily error-rate heatmap to see where traffic and errors are concentrated. The heatmap covers all services. Each rate divides total errors by total requests across that service's regions for that day. A day with zero requests has an unavailable rate.
-- Follow the search investigation from the fleet view to the service. Its weighted request error rate increased from 0.84% on October 17–23 to 2.70% on October 24–30, a 1.85 percentage-point increase calculated before rounding.
-- Weekly changes require two consecutive seven-day windows with data on all 14 days and positive traffic in both windows. The spend change is unavailable when either window has no usable cost.
+- Use `Filter by service` to update requests, errors, error rate, recorded spend, and the daily records. Select `All services` to reset. Coverage and data quality stay fleet-wide.
+- Switch the daily trend among requests, error rate, p95 latency, and spend. The latency trend is the median of the reported p95 values for each day.
+- The request distribution and error-rate heatmap show where traffic and errors concentrate. The heatmap covers all services; each cell divides total errors by total requests across that service's regions for the day. A day with no traffic has an unavailable rate.
+- Follow the finding from the fleet view to the service. Search's weighted error rate rose from 0.84% for October 17 to 23 to 2.70% for October 24 to 30, an increase of 1.85 percentage points before rounding.
+- Weekly changes need two consecutive seven-day windows with data on all 14 days and traffic in both. The spend change is unavailable when either window has no usable cost.
+- Scope: the core dashboard, service filter, finding, and data tests are built. Date range and free-text search are not.
 
 | Selection | Service-days | Requests | Errors | Error rate | Recorded spend | Rows with usable cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | All services | 238/240 | 44,133,921 | 167,073 | 0.38% | $16,616.27 | 237/238 |
 | search | 30/30 | 6,930,654 | 79,002 | 1.14% | $3,314.21 | 29/30 |
 
-The page loads dates, services, and cleaned rows from `GET /api/usage` and filters the received data in the browser. Refresh replays the dashboard for the same saved snapshot. With reduced motion enabled, the final values appear immediately. It offers a retry after a failed request and an empty state when there are no usable records.
+The page loads dates, services, and cleaned rows from `GET /api/usage`, then filters them in the browser. Refresh replays the dashboard for the same snapshot. With reduced motion enabled, the final values appear immediately. A failed request shows Retry; a valid empty response shows an empty state.
+
+## What I verified
+
+- The Node suite covers exact duplicates, normalized conflicts, missing values, unequal request volumes, zero-request rates, the weekly investigation, and the supplied totals.
+- The browser regression covers the intro, refresh, cancellation, exact totals, keyboard and pointer filters, the 390-pixel layout, reduced motion, retry, empty, one-day, and alternate-week data.
+- The fleet and search totals in the table come from the same cleaned snapshot the page receives.
 
 ## Data handling
 
-An identical October 12 payments record is counted once. The conflicting October 19 payments records were withheld and the missing October 19 web-gateway record is a separate source gap. The negative October 9 search cost is excluded from spend. Two missing p95 values appear as unavailable.
+An identical October 12 payments record is counted once. The conflicting October 19 payments records were withheld, and the missing October 19 web-gateway record is a separate source gap. The negative October 9 search cost is excluded from spend. Two missing p95 values appear as unavailable.
+
+## One thing I'd change
+
+Validate service identifiers and unique date, service, and region keys when usage is exported. An owner could then resolve an ambiguous record while its source is still available.
 
 ## Checks
-
-Run the Node suite from the project directory. It covers data cleanup, fixture totals, the weekly investigation, and the API response.
 
 ```sh
 npm test
@@ -45,8 +60,4 @@ With the app running and a local Chromium executable available, run the browser 
 node scripts/browser-smoke.cjs "<absolute-chromium-executable>"
 ```
 
-The browser suite checks the fixture display, request counts, loading and retry, empty and one-day snapshots, keyboard and pointer interactions, a 390-pixel viewport, and reduced motion. It writes screenshot evidence under `.cache/`.
-
-## One thing I’d change
-
-Validate service identifiers and unique date, service, and region keys when usage is exported. An owner could then resolve an ambiguous record while its source is still available.
+The browser suite writes screenshot evidence under `.cache/`.
