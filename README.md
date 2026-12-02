@@ -20,12 +20,17 @@ The dashboard starts with fleet totals and filters down to any of the eight serv
 
 The October snapshot contains 238 of 240 expected service-days after cleanup. Recorded spend excludes an unexplained negative cost. The dashboard shows the cost coverage and explains the two October 19 gaps alongside the table.
 
-## Project notes
+## Data handling
 
-- [Product requirements and MVP](docs/PRD.md)
-- [Technical design and stack decision](docs/TECHNICAL-DESIGN.md)
-- [Data quality](docs/DATA-QUALITY.md)
-- [Build and test plan](docs/BUILD-PLAN.md)
+- One identical October 12 payments record is counted once. Two conflicting October 19 payments records are excluded because their identity cannot be confirmed. No missing service-day is invented.
+- The negative search cost on October 9 is excluded from spend. Two missing latency values are shown as unavailable.
+- Records are sorted by date. Error rate is total errors divided by total requests, and recorded spend includes only usable costs.
+
+The app serves the cleaned snapshot at `GET /api/usage`. The server uses Node's standard library and the page uses plain HTML, CSS, and JavaScript.
+
+## Checks
+
+`npm test` covers data cleanup, the supplied totals, weekly comparison, and the API response. The dashboard was also checked in Chromium for service filtering, mobile layout, investigation, and retry after an API failure.
 
 ## One thing I’d change
 
