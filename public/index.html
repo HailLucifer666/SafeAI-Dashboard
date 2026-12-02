@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Morning Brief</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="container masthead-inner">
+        <div>
+          <h1>Morning Brief</h1>
+          <p>Service usage and reliability</p>
+        </div>
+        <p id="as-of" class="as-of" hidden></p>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="load-state" class="load-state">
+        <p id="load-message" role="status">Loading service usage…</p>
+        <button id="retry" type="button" hidden>Try again</button>
+      </div>
+
+      <div id="dashboard" hidden>
+        <section aria-labelledby="overview-title">
+          <div class="section-heading overview-heading">
+            <div>
+              <h2 id="overview-title">Usage overview</h2>
+              <p id="reporting-period" class="muted"></p>
+            </div>
+            <div class="filter">
+              <label for="service-filter">Service</label>
+              <select id="service-filter"></select>
+            </div>
+          </div>
+
+          <dl id="metrics" class="metrics">
+            <div class="metric">
+              <dt>Requests</dt>
+              <dd id="request-count"></dd>
+              <dd class="metric-note">Total traffic in the reporting period</dd>
+            </div>
+            <div class="metric metric-rate">
+              <dt>Request error rate</dt>
+              <dd id="error-rate"></dd>
+              <dd id="error-count" class="metric-note"></dd>
+            </div>
+            <div class="metric">
+              <dt>Recorded spend</dt>
+              <dd id="spend"></dd>
+              <dd id="cost-coverage" class="metric-note"></dd>
+            </div>
+          </dl>
+        </section>
+
+        <section id="investigation" class="investigation" aria-labelledby="investigation-title" hidden>
+          <div>
+            <h2 id="investigation-title"></h2>
+            <p id="investigation-detail"></p>
+          </div>
+          <button id="investigate" type="button"></button>
+        </section>
+
+        <section class="daily" aria-labelledby="daily-title">
+          <div class="section-heading daily-heading">
+            <h2 id="daily-title" tabindex="-1">Daily records</h2>
+            <p id="row-coverage" class="coverage" role="status"></p>
+          </div>
+          <details id="data-quality" class="data-quality" hidden>
+            <summary>Data quality notes</summary>
+            <ul id="quality-notes"></ul>
+          </details>
+
+          <p id="no-rows" class="empty" hidden>No usable daily records for this selection.</p>
+          <div id="records" class="table-scroll" tabindex="0" role="region" aria-labelledby="daily-title">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Service</th>
+                  <th scope="col">Region</th>
+                  <th scope="col" class="numeric">Requests</th>
+                  <th scope="col" class="numeric">Errors</th>
+                  <th scope="col" class="numeric">p95 latency</th>
+                  <th scope="col" class="numeric">Recorded spend</th>
+                </tr>
+              </thead>
+              <tbody id="daily-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
