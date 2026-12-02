@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { once } = require('node:events');
 const path = require('node:path');
 
@@ -77,8 +77,13 @@ async function launch(profile) {
     }, 'Chromium DevTools port');
     const endpoint = 'http://127.0.0.1:' + port;
     const page = await until(async () => {
-      const response = await fetch(endpoint + '/json/list');
-      return (await response.json()).find((item) => item.type === 'page');
+      try {
+        const response = await fetch(endpoint + '/json/list');
+        return (await response.json()).find((item) => item.type === 'page');
+      } catch (error) {
+        if (error.cause?.code === 'ECONNREFUSED') return null;
+        throw error;
+      }
     }, 'Chromium page target');
     return { client: await connect(page.webSocketDebuggerUrl), close };
   } catch (error) {
@@ -101,7 +106,8 @@ function browserActions(client) {
   const focused = (selector) => evaluate('document.activeElement.matches(' + JSON.stringify(selector) + ')');
   async function key(key, code) {
     const payload = { key, code: key, windowsVirtualKeyCode: code };
-    await client.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...payload });
+    if (key === 'Enter') await client.call('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...payload });
+    else await client.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...payload });
     await client.call('Input.dispatchKeyEvent', { type: 'keyUp', ...payload });
   }
   async function point(selector, click = false) {
@@ -138,7 +144,7 @@ async function checkDashboard(client, actions, api) {
   assert.equal(await read('#note-rate'), '167,073 failed requests');
   assert.equal(await read('#note-spend'), '237 of 238 rows usable');
   assert.match(await read('#status-chip'), /238\s*\/\s*240/);
-  assert.equal(await read('#note-withheld'), '2');
+  assert.equal(await read('#note-missing'), '2');
   assert.match(await read('#quality-notes'), /Conflicting source records.*payments-api/);
   assert.match(await read('#quality-notes'), /No source record.*web-gateway/);
   assert.match(await read('#signal-copy'), /0\.84%.*2\.70%/);
@@ -233,11 +239,14 @@ async function checkDashboard(client, actions, api) {
   await reset();
 }
 
+// Probes run 2026-12-03: removing retry focus, retaining only one region per day,
+// comparing raw deltas after formatting, and treating fleet coverage as service
+// eligibility each failed its named assertion. Healthy startup, a true zero
+// rate, and the fleet comparison with complete calendar coverage still pass.
 async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
   const { evaluate, read, count, focused, key } = actions;
   const apiUrl = new URL('/api/usage', url).href;
   let waiting;
-  let response;
   client.on('Fetch.requestPaused', ({ requestId }) => { waiting = requestId; });
   await client.call('Fetch.enable', { patterns: [{ urlPattern: apiUrl }] });
 
@@ -263,7 +272,7 @@ async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
   await key('Enter', 13);
   await until(() => waiting, 'retry usage fetch');
   await key('Enter', 13);
-  response = await fetch(apiUrl);
+  const response = await fetch(apiUrl);
   await reply(200, await response.json());
   await until(() => focused('#service'), 'selector focus after retry');
   assert.equal(await count('#service option'), 9, 'retry populated options once');
@@ -304,6 +313,43 @@ async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
     + 'select.dispatchEvent(new Event("change")); })()');
   assert.equal(await evaluate('document.querySelector("#no-rows").hidden'), false);
   assert.equal(await count('#daily-rows tr'), 0);
+  const weekRows = Array.from({ length: 14 }, (_, index) => {
+    const date = '2026-10-' + String(index + 1).padStart(2, '0');
+    return [
+      { date, service: 'complete', region: 'east', requests: 100, errors: index < 7 ? 1 : 2, cost_usd: index < 7 ? 1 : null },
+      { date, service: 'rounding-edge', region: 'east', requests: 50000, errors: index < 7 ? 422 : 423, cost_usd: 1 },
+      { date, service: 'zero-week', region: 'east', requests: index < 7 ? 100 : 0, errors: 0, cost_usd: 0 },
+      ...(index === 10 ? [] : [{ date, service: 'missing-day', region: 'east', requests: 100, errors: 0, cost_usd: 0 }]),
+    ];
+  }).flat();
+  await client.call('Page.reload', { ignoreCache: true });
+  await reply(200, buildSnapshot(weekRows));
+  await until(async () => await count('.heat-cell') === 56, 'two weeks of fixture data');
+
+  async function showScope(scope) {
+    await evaluate('(() => { const select = document.querySelector("#service"); select.value = '
+      + JSON.stringify(scope) + '; select.dispatchEvent(new Event("change")); })()');
+  }
+  await showScope('complete');
+  assert.equal(await read('#val-prev'), '1.00%');
+  assert.equal(await read('#val-cur'), '2.00%');
+  assert.match(await read('#delta-spend'), /—/, 'a week without usable cost has no spend delta');
+  await showScope('rounding-edge');
+  assert.match(await read('#compare-note'), /0\.84% to 0\.85%/, 'the comparison explains a visible rounding boundary');
+  await showScope('zero-week');
+  assert.match(await read('#compare-note'), /unavailable/i, 'a full week with no requests has no rate');
+  await showScope('missing-day');
+  assert.match(await read('#compare-note'), /unavailable/i, 'an incomplete week has no rate');
+
+  const alternatingRows = Array.from({ length: 14 }, (_, index) => ({
+    date: '2026-10-' + String(index + 1).padStart(2, '0'),
+    service: index % 2 ? 'odd' : 'even', region: 'east', requests: 100, errors: 1, cost_usd: 1,
+  }));
+  await client.call('Page.reload', { ignoreCache: true });
+  await reply(200, buildSnapshot(alternatingRows));
+  await until(async () => await count('.heat-cell') === 28, 'alternating service days');
+  assert.equal(await read('#val-prev'), '1.00%', 'fleet has a record on all 14 calendar days');
+  assert.match(await read('#signal-title'), /unavailable/i, 'fleet coverage does not imply comparable service histories');
   await client.call('Fetch.disable');
 
   assert.deepEqual(errors, [], 'no uncaught browser exceptions or console errors');
@@ -316,7 +362,6 @@ async function main() {
   assert.equal(apiResponse.status, 200);
   const api = await apiResponse.json();
   assert.equal(api.rows.length, 238, 'baseline API loaded');
-  const { mkdir } = require('node:fs/promises');
   await mkdir(cache, { recursive: true });
   const profile = await mkdtemp(path.join(cache, 'service-health-browser-'));
   let session;
@@ -345,24 +390,37 @@ async function main() {
     await checkDashboard(client, actions, api);
     assert.equal(fetches, 1, 'filtering stays local after the initial fetch');
     await actions.evaluate('document.activeElement.blur(); window.scrollTo({top: 0, behavior: "instant"})');
-    await screenshot(client, 'service-health-desktop.png');
     for (const width of [360, 390, 768, 1280]) {
       await client.call('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 769 });
-      assert.equal(await actions.evaluate('document.documentElement.scrollWidth'), width, 'no page overflow at ' + width + 'px');
-      if (width === 390) await screenshot(client, 'service-health-mobile.png');
+      assert.equal(await actions.evaluate('window.innerWidth'), width, 'viewport is ' + width + 'px');
+      assert.equal(await actions.evaluate('document.documentElement.scrollWidth'),
+        await actions.evaluate('document.documentElement.clientWidth'), 'no page overflow at ' + width + 'px');
+      if (width <= 390) {
+        assert.equal(await actions.evaluate(`(() => {
+          const ticks = [...document.querySelectorAll('#trend-x > span:not(.cct-pin)')]
+            .filter((tick) => tick.getClientRects().length)
+            .map((tick) => tick.getBoundingClientRect());
+          return ticks.every((tick, index) => !index || ticks[index - 1].right <= tick.left);
+        })()`), true, 'visible trend dates fit at ' + width + 'px');
+      }
     }
     await client.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await client.call('Page.reload', { ignoreCache: true });
     await until(() => actions.evaluate('document.querySelector("#dashboard")?.hidden === false'), 'reduced motion load');
     assert.equal(await actions.read('#stat-requests'), '44,133,921', 'final value is immediate with reduced motion');
     assert.equal(await actions.evaluate('getComputedStyle(document.documentElement).scrollBehavior'), 'auto');
-    assert.match(await actions.evaluate('getComputedStyle(document.querySelector(".card")).animationDuration'), /^(0|0\.00001|0\.001)s$/);
+    const animationSeconds = Number.parseFloat(await actions.evaluate('getComputedStyle(document.querySelector(".card")).animationDuration'));
+    assert.ok(animationSeconds <= 0.001, 'computed animation duration is at most 1 ms');
     assert.equal(fetches, 2, 'one additional fetch on reload');
+    await client.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await screenshot(client, 'service-health-desktop.png');
+    await client.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await screenshot(client, 'service-health-mobile.png');
 
     const { buildSnapshot } = await import('../src/data.js');
     await checkFailureAndFixtures(client, actions, buildSnapshot, errors);
-    assert.equal(fetches, 6, 'pending failure, one retry, and one fetch per alternate snapshot');
-    console.log('Service health browser smoke passed: exact totals, keyboard and pointer filters, responsive layout, reduced motion, retry, empty and one-day data.');
+    assert.equal(fetches, 8, 'pending failure, one retry, and one fetch per alternate snapshot');
+    console.log('Service health browser smoke passed: exact totals, keyboard and pointer filters, responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
   } finally {
     session?.client.close();
     if (session) await session.close();
