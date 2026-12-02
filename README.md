@@ -14,7 +14,7 @@ Open [Morning Brief](http://127.0.0.1:3000). In PowerShell, use `npm.cmd start` 
 
 ## Read the dashboard
 
-- Change the service to update requests, errors, error rate, recorded spend, and the daily records. Coverage and data quality are labeled fleet-wide where shown across all services.
+- Use **Filter by service** to update requests, errors, error rate, recorded spend, and the daily records. Select **All services** to reset. Coverage and data quality are labeled fleet-wide where shown across all services.
 - Switch the daily trend among requests, error rate, p95 latency, and spend. The latency trend shows the median of the available reported p95 values for each day.
 - Use the request distribution and daily error-rate heatmap to see where traffic and errors are concentrated. The heatmap covers all services. Each rate divides total errors by total requests across that service's regions for that day. A day with zero requests has an unavailable rate.
 - Follow the search investigation from the fleet view to the service. Its weighted request error rate increased from 0.84% on October 17–23 to 2.70% on October 24–30, a 1.85 percentage-point increase calculated before rounding.
@@ -25,7 +25,7 @@ Open [Morning Brief](http://127.0.0.1:3000). In PowerShell, use `npm.cmd start` 
 | All services | 238/240 | 44,133,921 | 167,073 | 0.38% | $16,616.27 | 237/238 |
 | search | 30/30 | 6,930,654 | 79,002 | 1.14% | $3,314.21 | 29/30 |
 
-The page loads dates, services, and cleaned rows from `GET /api/usage` and filters the received data in the browser. It offers a retry after a failed request and an empty state when there are no usable records.
+The page loads dates, services, and cleaned rows from `GET /api/usage` and filters the received data in the browser. Refresh replays the dashboard for the same saved snapshot. With reduced motion enabled, the final values appear immediately. It offers a retry after a failed request and an empty state when there are no usable records.
 
 ## Data handling
 

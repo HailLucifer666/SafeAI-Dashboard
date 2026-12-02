@@ -29,7 +29,7 @@
       <a class="navpill" href="#records">Records</a>
     </nav>
     <div class="topbar-tools">
-      <label class="scope-select">Service <select id="service"></select></label>
+      <label class="scope-select"><span>Filter by service</span> <select id="service"></select></label>
       <span class="chip" id="status-chip">—</span>
     </div>
   </div>
@@ -89,6 +89,7 @@
         </div>
       </div>
       <div class="coverage-note" id="gauge-note"></div>
+      <p class="coverage-definition">One service-day is one service on one date.</p>
     </article>
   </section>
 
@@ -130,12 +131,12 @@
       </div>
       <div class="compare-values">
         <div class="cv-row">
-          <span>Prior 7d</span>
+          <span class="cv-label">Previous 7 days <span class="cv-range" id="week-prev-range"></span></span>
           <div class="cv-bar"><i id="bar-prev"></i></div>
           <b id="val-prev">—</b>
         </div>
         <div class="cv-row">
-          <span>Current 7d</span>
+          <span class="cv-label">Latest 7 days <span class="cv-range" id="week-cur-range"></span></span>
           <div class="cv-bar"><i id="bar-cur"></i></div>
           <b id="val-cur">—</b>
         </div>
@@ -189,7 +190,7 @@
         <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg></span><span><b id="note-missing">—</b> service-days missing from the totals.</span></li>
         <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg></span><span><b id="note-cost">—</b> of <b id="note-rows">—</b> accepted rows carry usable cost.</span></li>
         <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span><b id="note-coverage">—</b> of fleet service-days are covered.</span></li>
-        <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h6"/></svg></span><span id="duplicate-note">Exact duplicate records are collapsed.</span></li>
+        <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h6"/></svg></span><span id="duplicate-note">Exact duplicates are counted once.</span></li>
       </ul>
       <div class="notes-strip">Conflicting records and source gaps explain missing coverage.</div>
     </article>

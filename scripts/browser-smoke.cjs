@@ -111,9 +111,19 @@ function browserActions(client) {
     await client.call('Input.dispatchKeyEvent', { type: 'keyUp', ...payload });
   }
   async function point(selector, click = false) {
-    const { x, y } = await evaluate('(() => { const el = document.querySelector(' + JSON.stringify(selector)
-      + '); el.scrollIntoView({block: "center", inline: "center", behavior: "instant"});'
-      + 'const box = el.getBoundingClientRect(); return {x: box.left + box.width/2, y: box.top + box.height/2}; })()');
+    const { x, y, hit } = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+      if (el.matches('.donut-seg')) {
+        const offset = Number(el.getAttribute('stroke-dashoffset'));
+        const length = Number.parseFloat(el.getAttribute('stroke-dasharray'));
+        const point = el.getPointAtLength(-offset + length / 2).matrixTransform(el.getScreenCTM());
+        return { x: point.x, y: point.y, hit: document.elementFromPoint(point.x, point.y) === el };
+      }
+      const box = el.getBoundingClientRect();
+      return { x: box.left + box.width/2, y: box.top + box.height/2 };
+    })()`);
+    if (hit !== undefined) assert.equal(hit, true, 'pointer is over the painted donut arc');
     await client.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     if (click) {
       await client.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
@@ -125,6 +135,77 @@ function browserActions(client) {
 
 async function waitText(read, selector, expected) {
   await until(async () => await read(selector) === expected, selector + ' to show ' + expected);
+}
+
+const introTargets = [
+  '.cct-cell.on', '#bar-prev', '#bar-cur', '.gauge-tick.filled',
+  '#compare-svg', '#signal-spark', '.donut-seg', '.heat-cell:not(.none)',
+];
+const headlineIds = ['#stat-requests', '#stat-rate', '#stat-spend', '#gauge-value', '#donut-total'];
+const fleetHeadlines = ['44,133,921', '0.38%', '$16,616.27', '99.2%', '44.1M'];
+
+// RED on 2026-12-03: the v2 dashboard timed out waiting for the cold-load fill.
+// Record state in the browser on the first DOM mutation that starts the intro.
+// Polling over CDP could miss zero or deliver a cancellation click after the intro ends.
+function watchIntro(targets, headlines) {
+  const read = (selector) => document.querySelector(selector).textContent.trim();
+  const observer = new MutationObserver(() => {
+    if (!document.querySelector('#dashboard.is-intro')) return;
+    observer.disconnect();
+    window.smokeIntro = {
+      headlines: headlines.map(read),
+      counts: ['#note-rate', '#note-spend', '#note-missing', '#note-coverage'].map(read),
+      rows: document.querySelectorAll('#daily-rows tr').length,
+      animations: targets.map((selector) => Boolean(document.querySelector(selector)?.getAnimations().some((animation) => {
+        const { duration } = animation.effect.getComputedTiming();
+        const frames = animation.effect.getKeyframes();
+        const properties = Object.keys(frames[0] || {}).filter((property) =>
+          !['offset', 'computedOffset', 'easing', 'composite'].includes(property));
+        return duration > 1 && properties.some((property) => frames[0][property] !== frames.at(-1)[property]);
+      }))),
+      missingCellsAnimate: [...document.querySelectorAll('.heat-cell.none')].some((cell) => cell.getAnimations().length),
+    };
+    const cancelWith = sessionStorage.getItem('smokeCancelIntro');
+    sessionStorage.removeItem('smokeCancelIntro');
+    const headline = document.querySelector('#stat-requests');
+    const progressObserver = new MutationObserver(() => {
+      const requests = Number(headline.textContent.replaceAll(',', ''));
+      if (requests <= 0 || requests >= 44_133_921) return;
+      window.smokeIntro.intermediateRequests = requests;
+      progressObserver.disconnect();
+      if (!cancelWith) return;
+      if (cancelWith === 'metric') document.querySelectorAll('.cct-tab')[1].click();
+      if (cancelWith === 'scope') {
+        const select = document.querySelector('#service');
+        select.value = 'search';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      window.smokeIntro.cancellation = {
+        active: document.querySelector('#dashboard').classList.contains('is-intro'),
+        headlines: headlines.map(read),
+        metric: read('#trend-badge'),
+        scope: document.querySelector('#service').value,
+      };
+    });
+    progressObserver.observe(headline, { childList: true, subtree: true, characterData: true });
+  });
+  observer.observe(document, { subtree: true, childList: true, attributes: true });
+}
+
+async function checkIntro(actions, label) {
+  const intro = await until(() => actions.evaluate('window.smokeIntro'), label + ' zero-to-fill intro');
+  assert.deepEqual(intro.headlines, ['0', '0.00%', '$0.00', '0.0%', '0'], label + ' starts at zero');
+  assert.deepEqual(intro.counts, ['167,073 failed requests', '237 of 238 rows usable', '2', '99.2%']);
+  assert.equal(intro.rows, 238, 'records are ready as the intro starts');
+  for (const [index, active] of intro.animations.entries()) {
+    assert.equal(active, true, introTargets[index] + ' has an active fill animation');
+  }
+  assert.equal(intro.missingCellsAnimate, false, 'unavailable heatmap cells stay steady');
+  return intro.cancellation;
+}
+
+async function checkHeadlines(actions, expected) {
+  assert.deepEqual(await Promise.all(headlineIds.map(actions.read)), expected);
 }
 
 async function screenshot(client, filename) {
@@ -153,6 +234,15 @@ async function checkDashboard(client, actions, api) {
   assert.match(await read('#quality-notes'), /No source record.*web-gateway/);
   assert.match(await read('#signal-copy'), /0\.84%.*2\.70%/);
   assert.match(await read('#signal-big'), /\+1\.85\s*pts/);
+  assert.equal(await read('#data-through'), 'Snapshot through Oct 30, 2026');
+  assert.equal(await read('#duplicate-note'), 'Exact duplicates are counted once.');
+  assert.equal(await evaluate(`(() => {
+    const label = document.querySelector('#service').labels[0].cloneNode(true);
+    label.querySelector('select')?.remove();
+    return label.textContent.trim();
+  })()`), 'Filter by service');
+  assert.match(await read('#week-prev-range'), /Oct\s*17\D+23/);
+  assert.match(await read('#week-cur-range'), /Oct\s*24\D+30/);
   assert.equal(api.summaries.search.investigation.previous.from, '2026-10-17');
   assert.equal(api.summaries.search.investigation.previous.to, '2026-10-23');
   assert.equal(api.summaries.search.investigation.current.from, '2026-10-24');
@@ -211,6 +301,11 @@ async function checkDashboard(client, actions, api) {
   await reset();
 
   const donutSearch = '#donut-legend button[data-service="search"]';
+  await point('.donut-seg[data-service="search"]', true);
+  assert.equal(await focused(donutSearch), true, 'arc click focuses its legend button');
+  await checkSearch();
+  await reset();
+
   await focus(donutSearch);
   await key('Enter', 13);
   assert.equal(await focused(donutSearch), true, 'donut focus survives rendering');
@@ -289,6 +384,8 @@ async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
   assert.equal(await evaluate('document.querySelector("#no-rows").hidden'), false);
   assert.equal(await read('#stat-rate'), '—');
   assert.equal(await read('#stat-spend'), '—');
+  assert.equal(await read('#gauge-value'), '—');
+  assert.equal(await evaluate('Boolean(window.smokeIntro)'), false, 'empty reduced-motion snapshot never enters the intro');
   assert.doesNotMatch(await evaluate('document.body.innerText'), /NaN|Invalid Date/);
 
   const rows = [
@@ -387,12 +484,44 @@ async function main() {
 
     for (const domain of ['Page', 'Runtime', 'Network']) await client.call(domain + '.enable');
     await client.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await client.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(${watchIntro})(${JSON.stringify(introTargets)}, ${JSON.stringify(headlineIds)})`,
+    });
     assert.equal((await client.call('Page.navigate', { url })).errorText, undefined);
     await until(() => actions.evaluate('Boolean(document.querySelector("h1"))'), 'app heading');
     assert.equal(await actions.read('h1'), 'Service health', 'served heading is Service health');
+    await checkIntro(actions, 'First load');
+    await until(async () => !(await actions.count('#dashboard.is-intro')), 'intro completion');
+    assert.ok(await actions.evaluate('window.smokeIntro.intermediateRequests'), 'requests count passes through an intermediate value');
+    await checkHeadlines(actions, fleetHeadlines);
 
     await checkDashboard(client, actions, api);
     assert.equal(fetches, 1, 'filtering stays local after the initial fetch');
+
+    async function refreshDuringIntro(interaction) {
+      await actions.evaluate(`sessionStorage.setItem('smokeCancelIntro', ${JSON.stringify(interaction)})`);
+      await client.call('Page.reload', { ignoreCache: true });
+      await until(() => actions.evaluate('window.smokeIntro?.cancellation'), 'refresh and ' + interaction + ' interaction');
+      const cancelled = await checkIntro(actions, 'Refresh with ' + interaction + ' interaction');
+      await actions.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await checkHeadlines(actions, cancelled.headlines);
+      return cancelled;
+    }
+
+    assert.deepEqual(await refreshDuringIntro('metric'), {
+      active: false, headlines: fleetHeadlines, metric: 'Error rate', scope: 'all',
+    }, 'a metric click settles the intro and switches the chart');
+    assert.deepEqual(await refreshDuringIntro('scope'), {
+      active: false, headlines: ['6,930,654', '1.14%', '$3,314.21', '99.2%', '44.1M'], metric: 'Requests', scope: 'search',
+    }, 'a scope change settles the intro and shows the new scope immediately');
+    await actions.evaluate(`(() => {
+      const select = document.querySelector('#service');
+      select.value = 'all';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await checkHeadlines(actions, fleetHeadlines);
+    assert.equal(fetches, 3, 'each normal refresh fetches once and interactions stay local');
+
     await actions.evaluate('document.activeElement.blur(); window.scrollTo({top: 0, behavior: "instant"})');
     for (const width of [360, 390, 768, 1280]) {
       await client.call('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 769 });
@@ -400,6 +529,15 @@ async function main() {
       assert.equal(await actions.evaluate('document.documentElement.scrollWidth'),
         await actions.evaluate('document.documentElement.clientWidth'), 'no page overflow at ' + width + 'px');
       if (width <= 390) {
+        // RED on 2026-12-03: the longer filter label clipped service names at 360 px.
+        assert.equal(await actions.evaluate(`(() => {
+          const select = document.querySelector('#service');
+          const style = getComputedStyle(select);
+          const context = document.createElement('canvas').getContext('2d');
+          context.font = style.font;
+          const available = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return [...select.options].every(({ text }) => context.measureText(text).width <= available);
+        })()`), true, 'service names fit the filter at ' + width + 'px');
         assert.equal(await actions.evaluate(`(() => {
           const ticks = [...document.querySelectorAll('#trend-x > span:not(.cct-pin)')]
             .filter((tick) => tick.getClientRects().length)
@@ -411,11 +549,15 @@ async function main() {
     await client.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await client.call('Page.reload', { ignoreCache: true });
     await until(() => actions.evaluate('document.querySelector("#dashboard")?.hidden === false'), 'reduced motion load');
-    assert.equal(await actions.read('#stat-requests'), '44,133,921', 'final value is immediate with reduced motion');
+    await checkHeadlines(actions, fleetHeadlines);
+    assert.equal(await actions.evaluate('Boolean(window.smokeIntro)'), false, 'reduced motion never enters the intro');
+    assert.equal(await actions.evaluate(`${JSON.stringify(introTargets)}.some((selector) =>
+      document.querySelector(selector)?.getAnimations().some((animation) => animation.effect.getComputedTiming().duration > 1))`),
+    false, 'reduced motion shows the filled charts immediately');
     assert.equal(await actions.evaluate('getComputedStyle(document.documentElement).scrollBehavior'), 'auto');
     const animationSeconds = Number.parseFloat(await actions.evaluate('getComputedStyle(document.querySelector(".card")).animationDuration'));
     assert.ok(animationSeconds <= 0.001, 'computed animation duration is at most 1 ms');
-    assert.equal(fetches, 2, 'one additional fetch on reload');
+    assert.equal(fetches, 4, 'one additional fetch on reduced-motion reload');
     await client.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await screenshot(client, 'service-health-desktop.png');
     await client.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -423,8 +565,8 @@ async function main() {
 
     const { buildSnapshot } = await import('../src/data.js');
     await checkFailureAndFixtures(client, actions, buildSnapshot, errors);
-    assert.equal(fetches, 8, 'pending failure, one retry, and one fetch per alternate snapshot');
-    console.log('Service health browser smoke passed: exact totals, keyboard and pointer filters, responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
+    assert.equal(fetches, 10, 'pending failure, one retry, and one fetch per alternate snapshot');
+    console.log('Service health browser smoke passed: zero-to-fill intro, refresh, cancellation, exact totals, keyboard and pointer filters, responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
   } finally {
     session?.client.close();
     if (session) await session.close();

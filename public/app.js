@@ -9,6 +9,7 @@
   let snapshot;
   let dates = [];
   let loading = false;
+  let introFrame;
   const byId = (id) => document.getElementById(id);
   const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const reduced = () => reduceQuery.matches;
@@ -160,26 +161,42 @@
     return `${sign}${Math.abs(value).toFixed(2)} pts`;
   }
 
-  function animateNumber(el, target, format) {
-    const from = Number(el.dataset.value || 0);
-    el.dataset.value = String(target ?? 0);
-    const token = Number(el.dataset.token || 0) + 1;
-    el.dataset.token = String(token);
-    if (reduced() || !Number.isFinite(target) || from === target) {
-      el.textContent = target === null ? '—' : format(target);
-      return;
-    }
-    const start = performance.now();
-    const duration = 800;
+  function cancelIntro() {
+    if (introFrame !== undefined) cancelAnimationFrame(introFrame);
+    introFrame = undefined;
+    dashboard.classList.remove('is-intro');
+  }
+
+  function coverageRatio({ observedServiceDays, expectedServiceDays }) {
+    return expectedServiceDays ? observedServiceDays / expectedServiceDays : null;
+  }
+
+  function renderHeadlineNumbers(summary, playIntro = false) {
+    const fleet = summaryFor('all');
+    const values = [
+      [byId('stat-requests'), summary.acceptedRows ? summary.requests : null, (value) => nf.format(Math.round(value))],
+      [byId('stat-rate'), summary.errorRate, pct.format],
+      [byId('stat-spend'), summary.recordedSpendCents === null ? null : summary.recordedSpendCents / 100, money.format],
+      [byId('gauge-value'), coverageRatio(fleet), pct1.format],
+      [byId('donut-total'), fleet.acceptedRows ? fleet.requests : null, compact.format],
+    ];
+    const paint = (progress) => {
+      for (const [el, value, formatter] of values) {
+        el.textContent = value === null ? '—' : formatter(value * progress);
+      }
+    };
+    paint(playIntro ? 0 : 1);
+    if (!playIntro) return;
+
+    let start;
     function frame(now) {
-      if (el.dataset.token !== String(token)) return;
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      el.textContent = format(from + (target - from) * eased);
-      if (t < 1) requestAnimationFrame(frame);
-      else el.textContent = format(target);
+      start ??= now;
+      const elapsed = reduced() ? 1 : Math.min(1, (now - start) / 900);
+      paint(1 - Math.pow(1 - elapsed, 3));
+      if (elapsed === 1) cancelIntro();
+      else introFrame = requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
+    introFrame = requestAnimationFrame(frame);
   }
 
   function setDelta(el, value, unit, autoTone) {
@@ -215,9 +232,6 @@
 
   function renderKpis(summary, rows) {
     const delta = windowDelta(rows);
-    animateNumber(byId('stat-requests'), summary.acceptedRows ? summary.requests : null, (value) => nf.format(Math.round(value)));
-    animateNumber(byId('stat-rate'), summary.errorRate, (value) => pct.format(value));
-    animateNumber(byId('stat-spend'), summary.recordedSpendCents, (value) => money.format(value / 100));
 
     setDelta(byId('delta-requests'), delta ? delta.requests : null, 'pct', false);
     setDelta(byId('delta-rate'), delta ? delta.rate : null, 'pts', true);
@@ -317,7 +331,7 @@
         const classes = 'cct-cell'
           + (row < level ? ' on' : '')
           + (row === level - 1 && level < 12 ? ' cap' : '');
-        return `<span class="${classes}" style="--c:${column};--r:${row};--flip:${metricIndex % 2 ? 'cct-b' : 'cct-a'}"></span>`;
+        return `<span class="${classes}" style="--c:${column};--r:${row}"></span>`;
       }).join('');
       return `<div class="cct-col${column === activeCol ? ' act' : ''}${missing ? ' missing' : ''}" data-col="${column}">${cells}</div>`;
     }).join('');
@@ -392,6 +406,10 @@
   }
 
   function setMetric(index, focus) {
+    if (introFrame !== undefined) {
+      cancelIntro();
+      renderHeadlineNumbers(summaryFor(selected));
+    }
     metricIndex = index;
     activeCol = -1;
     renderTrend();
@@ -564,6 +582,12 @@
 
   /* ---------------- donut ---------------- */
 
+  function selectDonutService(service) {
+    selectService(service);
+    [...byId('donut-legend').querySelectorAll('button')]
+      .find((control) => control.dataset.service === service).focus({ preventScroll: true });
+  }
+
   function renderDonut() {
     const total = snapshot.summaries.all.requests;
     const radius = 70;
@@ -571,6 +595,7 @@
     const legend = document.createDocumentFragment();
     let offset = 0;
     let segments = '';
+    const segmentServices = [];
 
     snapshot.services.forEach((service, index) => {
       const share = total > 0 ? snapshot.summaries[service].requests / total : null;
@@ -579,7 +604,13 @@
       const isSelected = selected === service;
       const dim = selected !== 'all' && !isSelected;
       if (length > 0) {
-        segments += `<circle class="donut-seg" cx="100" cy="100" r="${radius}" fill="none" stroke="${color}" stroke-width="24" stroke-dasharray="${Math.max(1, length - 3).toFixed(2)} ${(circumference - length + 3).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 100 100)" opacity="${dim ? '0.18' : '1'}"></circle>`;
+        segmentServices.push(service);
+        const arcFill = Math.max(1, length - 3).toFixed(2);
+        const arcGap = (circumference - length + 3).toFixed(2);
+        segments += `<circle class="donut-seg" cx="100" cy="100" r="${radius}" fill="none" stroke="${color}" stroke-width="24"
+          stroke-dasharray="${arcFill} ${arcGap}" stroke-dashoffset="${(-offset).toFixed(2)}"
+          style="--arc-full:${circumference};--arc-fill:${arcFill};--arc-gap:${arcGap}"
+          transform="rotate(-90 100 100)" opacity="${dim ? '0.18' : '1'}"></circle>`;
       }
       offset += length;
 
@@ -600,15 +631,14 @@
       button.append(dot, name, label);
       item.append(button);
       legend.append(item);
-      button.addEventListener('click', () => {
-        selectService(service);
-        [...byId('donut-legend').querySelectorAll('button')]
-          .find((control) => control.dataset.service === service).focus({ preventScroll: true });
-      });
+      button.addEventListener('click', () => selectDonutService(service));
     });
 
-    byId('donut-svg').innerHTML = segments;
-    byId('donut-total').textContent = snapshot.summaries.all.acceptedRows ? compact.format(total) : '—';
+    const svg = byId('donut-svg');
+    svg.innerHTML = segments;
+    [...svg.children].forEach((segment, index) => {
+      segment.dataset.service = segmentServices[index];
+    });
     byId('donut-legend').replaceChildren(legend);
   }
 
@@ -617,7 +647,7 @@
   function renderGauge() {
     const observed = snapshot.summaries.all.observedServiceDays;
     const expected = snapshot.summaries.all.expectedServiceDays;
-    const ratio = expected ? observed / expected : null;
+    const ratio = coverageRatio(summaryFor('all'));
     const ticks = 24;
     const filled = Math.floor((ratio ?? 0) * ticks);
     const cx = 80;
@@ -631,11 +661,10 @@
       const y1 = cy + Math.sin(angle) * inner;
       const x2 = cx + Math.cos(angle) * outer;
       const y2 = cy + Math.sin(angle) * outer;
-      markup += `<line class="gauge-tick ${index < filled ? 'filled' : ''}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"></line>`;
+      markup += `<line class="gauge-tick ${index < filled ? 'filled' : ''}" style="--tick-index:${index}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"></line>`;
     }
     byId('gauge').innerHTML = markup;
     const percent = ratio === null ? '—' : pct1.format(ratio);
-    byId('gauge-value').textContent = percent;
     byId('gauge-note').textContent = `${observed} of ${expected} service-days`;
     byId('note-missing').textContent = nf.format(expected - observed);
     byId('note-cost').textContent = String(snapshot.summaries.all.costRows);
@@ -735,6 +764,7 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = `heat-cell ${rate === null ? 'none' : heatLevel(rate)}`;
+        button.style.setProperty('--day-index', dateIndex);
         button.classList.toggle('dim', dim);
         button.dataset.service = service;
         button.dataset.date = date;
@@ -804,8 +834,9 @@
 
   /* ---------------- orchestration ---------------- */
 
-  function renderAll() {
+  function renderAll(playIntro = false) {
     const summary = summaryFor(selected);
+    renderHeadlineNumbers(summary, playIntro);
     const rows = rowsFor(selected);
     renderKpis(summary, rows);
     metrics = buildMetrics(selected);
@@ -819,6 +850,7 @@
   }
 
   function selectService(service) {
+    cancelIntro();
     selected = service;
     byId('service').value = service;
     activeCol = -1;
@@ -835,16 +867,21 @@
     byId('page-subtitle').textContent = `${serviceCount} · ${reportingRange}`;
     byId('range-pill').textContent = reportingRange;
     byId('data-through').hidden = !hasDates;
-    if (hasDates) byId('data-through').textContent = `Data through ${dateShort.format(dateFrom(to))}`;
-    byId('duplicate-note').textContent = 'The supplied October 2026 usage file had one exact repeat for payments-api on Oct 12. It was counted once.';
+    if (hasDates) byId('data-through').textContent = `Snapshot through ${dateLong.format(dateFrom(to))}`;
+    byId('week-prev-range').textContent = dates.length >= 14
+      ? dateShort.formatRange(dateFrom(dates.at(-14)), dateFrom(dates.at(-8))) : '—';
+    byId('week-cur-range').textContent = dates.length >= 14
+      ? dateShort.formatRange(dateFrom(dates.at(-7)), dateFrom(to)) : '—';
     byId('donut-subtitle').textContent = hasDates ? `Share of ${dates.length}-day requests by service` : 'Share of requests by service';
 
     select.replaceChildren(new Option('All services', 'all'));
     for (const service of snapshot.services) select.add(new Option(service, service));
 
+    const playIntro = hasDates && !reduced();
+    dashboard.classList.toggle('is-intro', playIntro);
     renderTrendAxis();
     renderGauge();
-    renderAll();
+    renderAll(playIntro);
     dashboard.hidden = false;
   }
 
@@ -866,6 +903,7 @@
       loadState.hidden = true;
       if (focusAfterRetry) select.focus();
     } catch {
+      cancelIntro();
       loadMessage.textContent = 'Service usage could not be loaded. Try again.';
       retry.hidden = false;
       retry.disabled = false;
@@ -878,8 +916,9 @@
   select.addEventListener('change', () => selectService(select.value));
   retry.addEventListener('click', () => loadSnapshot(true));
 
-  document.querySelectorAll('.card').forEach((card, index) => {
-    card.style.animationDelay = `${Math.min(index * 35, 280)}ms`;
+  byId('donut-svg').addEventListener('click', (event) => {
+    const segment = event.target.closest('.donut-seg');
+    if (segment) selectDonutService(segment.dataset.service);
   });
 
   document.querySelectorAll('.navpill').forEach((link) => {
