@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Nothing here pushes; a persisted token in .git/config is surface we
+          # do not need.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Unit and contract tests
+        run: npm test
+      - name: Start the dashboard
+        run: |
+          npm start &
+          for attempt in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/usage > /dev/null; then
+              echo "dashboard up after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "dashboard never answered on 127.0.0.1:3000" >&2
+          exit 1
+      - name: Browser regression
+        run: node scripts/browser-smoke.cjs "$(command -v google-chrome)"
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: .cache/*.png
+          if-no-files-found: warn

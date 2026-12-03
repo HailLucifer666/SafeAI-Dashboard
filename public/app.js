@@ -66,15 +66,18 @@
     liveRegion.textContent = message;
   }
 
+  // Every whitespace-separated token has to match one of the row's identifying
+  // fields. That lets an evidence link say "search ap-southeast-1 2026-10-30"
+  // and land on exactly that record, while a single word still filters broadly.
   function recordRows() {
     const rows = rowsFor(selected);
-    const needle = query.trim().toLowerCase();
-    if (!needle) return rows;
-    return rows.filter((row) => row.service.includes(needle)
-      || row.region.toLowerCase().includes(needle)
-      || row.date.startsWith(needle)
-      || dateLong.format(dateFrom(row.date)).toLowerCase().includes(needle)
-      || dateShort.format(dateFrom(row.date)).toLowerCase().includes(needle));
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return rows;
+    return rows.filter((row) => {
+      const haystack = `${row.service} ${row.region} ${row.date} `
+        + `${dateLong.format(dateFrom(row.date))} ${dateShort.format(dateFrom(row.date))}`.toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
   }
 
   function median(values) {
@@ -865,6 +868,425 @@
     byId('coverage-note').textContent = `${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days observed · ${summary.costRows} of ${summary.acceptedRows} accepted rows carry usable cost.`;
   }
 
+  /* ---------------- regional activity ---------------- */
+
+  const REGIONS = {
+    'ap-south-1': { city: 'Mumbai', lat: 19.08, lon: 72.88 },
+    'ap-southeast-1': { city: 'Singapore', lat: 1.35, lon: 103.82 },
+    'eu-west-1': { city: 'Ireland', lat: 53.35, lon: -6.26 },
+    'us-east-1': { city: 'N. Virginia', lat: 39.04, lon: -77.49 },
+  };
+  const TAU = Math.PI * 2;
+  const alertThreshold = 0.02;
+
+  let globeMap;
+  let globeObserver;
+  let globeSizer;
+  let replayObserver;
+  const globe = { rotation: 0, paused: false, frame: null, visible: false, day: null, size: 0, dpr: 1 };
+  const replay = { days: [], index: 0, playing: false, timer: null, dismissed: new Set(), events: new Map(), history: [] };
+
+  function regionTotals(date) {
+    const totals = new Map();
+    if (!date) return totals;
+    for (const row of snapshot.rows) {
+      if (row.date !== date) continue;
+      const entry = totals.get(row.region) ?? { requests: 0, errors: 0 };
+      entry.requests += row.requests;
+      entry.errors += row.errors;
+      totals.set(row.region, entry);
+    }
+    return totals;
+  }
+
+  function replayEventsFor(date) {
+    if (!replay.events.has(date)) {
+      const events = [];
+      for (const row of snapshot.rows) {
+        if (row.date !== date || !row.requests) continue;
+        const rate = row.errors / row.requests;
+        if (rate < alertThreshold) continue;
+        events.push({
+          date, service: row.service, region: row.region,
+          requests: row.requests, errors: row.errors, rate,
+        });
+      }
+      replay.events.set(date, events.sort((a, b) => b.rate - a.rate));
+    }
+    return replay.events.get(date);
+  }
+
+  function projectPoint(lon, lat, rotation) {
+    const lambda = ((lon + rotation) * Math.PI) / 180;
+    const phi = (lat * Math.PI) / 180;
+    const cosPhi = Math.cos(phi);
+    return { x: cosPhi * Math.sin(lambda), y: Math.sin(phi), z: cosPhi * Math.cos(lambda) };
+  }
+
+  // Orthographic globe. Points behind the horizon are dropped and each land ring
+  // restarts when it comes back into view, so the fill closes along the limb the
+  // way the real silhouette would.
+  function drawGlobe() {
+    const canvas = byId('globe');
+    const size = globe.size;
+    if (!canvas || !size) return;
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(globe.dpr, 0, 0, globe.dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    const radius = size * 0.42;
+    const cx = size / 2;
+    const cy = size / 2;
+    const rotation = globe.rotation;
+
+    const glow = ctx.createRadialGradient(cx, cy, radius * 0.15, cx, cy, radius * 1.12);
+    glow.addColorStop(0, 'rgba(99, 102, 241, .16)');
+    glow.addColorStop(1, 'rgba(99, 102, 241, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 1.12, 0, TAU);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, TAU);
+    ctx.fillStyle = '#0d0b14';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(139, 92, 246, .3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, TAU);
+    ctx.clip();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, .055)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const lat of [-60, -30, 0, 30, 60]) {
+      let started = false;
+      for (let lon = -180; lon <= 180; lon += 4) {
+        const point = projectPoint(lon, lat, rotation);
+        if (point.z <= 0) { started = false; continue; }
+        const x = cx + point.x * radius;
+        const y = cy - point.y * radius;
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      }
+    }
+    for (const lon of [-120, -60, 0, 60, 120]) {
+      let started = false;
+      for (let lat = -90; lat <= 90; lat += 4) {
+        const point = projectPoint(lon, lat, rotation);
+        if (point.z <= 0) { started = false; continue; }
+        const x = cx + point.x * radius;
+        const y = cy - point.y * radius;
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      }
+    }
+    ctx.stroke();
+
+    if (globeMap?.rings) {
+      ctx.beginPath();
+      for (const ring of globeMap.rings) {
+        let started = false;
+        for (const [lon, lat] of ring) {
+          const point = projectPoint(lon, lat, rotation);
+          if (point.z <= 0) { started = false; continue; }
+          const x = cx + point.x * radius;
+          const y = cy - point.y * radius;
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        }
+      }
+      ctx.fillStyle = 'rgba(167, 139, 250, .20)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(203, 189, 247, .42)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // The anchor sits at the front of the globe rather than at a real place, so
+    // the arcs read as a grouping of the fleet and never claim a topology.
+    const anchor = projectPoint(-rotation + 12, 78, rotation);
+    const ax = cx + anchor.x * radius;
+    const ay = cy - anchor.y * radius;
+
+    ctx.font = '500 9.5px "Segoe UI", system-ui, sans-serif';
+    for (const [region, definition] of Object.entries(REGIONS)) {
+      const point = projectPoint(definition.lon, definition.lat, rotation);
+      if (point.z <= 0.02) continue;
+      const x = cx + point.x * radius;
+      const y = cy - point.y * radius;
+      const entry = globe.day?.totals.get(region);
+      const share = globe.day && globe.day.totalRequests > 0 && entry ? entry.requests / globe.day.totalRequests : 0;
+      const rate = entry && entry.requests ? entry.errors / entry.requests : null;
+      const hot = rate !== null && rate >= alertThreshold;
+
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      const mx = (ax + x) / 2;
+      const my = (ay + y) / 2;
+      ctx.quadraticCurveTo(mx + (cx - mx) * 0.3, my + (cy - my) * 0.3, x, y);
+      ctx.strokeStyle = hot
+        ? `rgba(255, 138, 76, ${0.22 + share * 0.65})`
+        : `rgba(167, 139, 250, ${0.16 + share * 0.65})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(x, y, 4 + share * 9, 0, TAU);
+      ctx.fillStyle = hot ? 'rgba(255, 138, 76, .16)' : 'rgba(167, 139, 250, .16)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y, 2.2 + share * 3.4, 0, TAU);
+      ctx.fillStyle = hot ? '#ff8a4c' : '#cbbdf7';
+      ctx.fill();
+
+      if (point.z > 0.22) {
+        ctx.fillStyle = 'rgba(245, 243, 239, .72)';
+        ctx.textAlign = x > cx ? 'left' : 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(definition.city, x + (x > cx ? 9 : -9), y);
+      }
+    }
+  }
+
+  function resizeGlobe() {
+    const canvas = byId('globe');
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    globe.size = Math.round(rect.width);
+    globe.dpr = dpr;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    drawGlobe();
+  }
+
+  function startGlobe() {
+    if (globe.frame || reduced() || globe.paused || !globe.visible || !globe.size) return;
+    const tick = () => {
+      globe.rotation = (globe.rotation + 0.09) % 360;
+      drawGlobe();
+      globe.frame = requestAnimationFrame(tick);
+    };
+    globe.frame = requestAnimationFrame(tick);
+  }
+
+  function stopGlobe() {
+    if (globe.frame) cancelAnimationFrame(globe.frame);
+    globe.frame = null;
+  }
+
+  function renderRegionList(date) {
+    const totals = regionTotals(date);
+    const totalRequests = [...totals.values()].reduce((sum, entry) => sum + entry.requests, 0);
+    globe.day = { date, totals, totalRequests };
+    byId('globe-subtitle').textContent = date
+      ? `Requests by region · ${dateLong.format(dateFrom(date))}`
+      : 'Requests by region';
+
+    const list = byId('region-list');
+    list.replaceChildren(...Object.entries(REGIONS).map(([region, definition]) => {
+      const entry = totals.get(region);
+      const rate = entry && entry.requests ? entry.errors / entry.requests : null;
+      const item = document.createElement('li');
+      item.className = 'region-row';
+      item.classList.toggle('hot', rate !== null && rate >= alertThreshold);
+      const dot = document.createElement('span');
+      dot.className = 'rl-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.className = 'rl-name';
+      name.append(document.createTextNode(definition.city), ' ');
+      const code = document.createElement('small');
+      code.textContent = region;
+      name.append(code);
+      const numbers = document.createElement('span');
+      numbers.className = 'rl-num';
+      numbers.textContent = entry
+        ? `${compact.format(entry.requests)} req · ${nf.format(entry.errors)} err`
+        : 'No record';
+      const share = document.createElement('b');
+      share.className = 'rl-rate';
+      share.textContent = rate === null ? '—' : pct.format(rate);
+      // A listitem takes no name from its contents, so the row is named here
+      // or it is four unlabelled items to a screen reader.
+      item.setAttribute('aria-label', entry
+        ? `${definition.city} (${region}): ${nf.format(entry.requests)} requests, ${nf.format(entry.errors)} errors, ${rate === null ? 'no error rate' : `${pct.format(rate)} error rate`}`
+        : `${definition.city} (${region}): no record for this day`);
+      item.append(dot, name, numbers, share);
+      return item;
+    }));
+  }
+
+  /* ---------------- replay ---------------- */
+
+  function updateReplayControls() {
+    const play = byId('replay-play');
+    play.textContent = replay.playing ? 'Pause' : 'Play';
+    play.setAttribute('aria-pressed', String(replay.playing));
+    const single = replay.days.length <= 1;
+    for (const id of ['replay-play', 'replay-step', 'replay-restart']) byId(id).disabled = single;
+  }
+
+  function stopReplay() {
+    replay.playing = false;
+    if (replay.timer) clearInterval(replay.timer);
+    replay.timer = null;
+    updateReplayControls();
+  }
+
+  function startReplay() {
+    if (replay.days.length <= 1) return;
+    if (replay.timer) {
+      stopReplay();
+      return;
+    }
+    if (replay.index >= replay.days.length - 1) replay.index = 0;
+    replay.playing = true;
+    renderReplay();
+    replay.timer = setInterval(() => {
+      if (replay.index >= replay.days.length - 1) {
+        stopReplay();
+        return;
+      }
+      replay.index += 1;
+      renderReplay();
+    }, 6000);
+    updateReplayControls();
+  }
+
+  function rebuildReplay() {
+    stopReplay();
+    replay.days = dates.slice(-7);
+    replay.index = Math.max(0, replay.days.length - 1);
+    replay.dismissed = new Set();
+    replay.events = new Map();
+    replay.history = replay.days.flatMap((day) => replayEventsFor(day))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.rate - a.rate);
+  }
+
+  function showEvidence(event) {
+    selectService(event.service);
+    query = `${event.service} ${event.region} ${event.date}`;
+    recordSearch.value = query;
+    renderTable(recordRows(), summaryFor(selected));
+    syncUrl(false);
+    const title = byId('records-title');
+    title.focus({ preventScroll: true });
+    byId('records').scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+    announce(`Showing the ${nf.format(rowsOn(event.date).length)} records for ${event.service} in ${event.region} on ${dateLong.format(dateFrom(event.date))}.`);
+  }
+
+  function rowsOn(date) {
+    return snapshot.rows.filter((row) => row.date === date);
+  }
+
+  function renderReplay() {
+    const days = replay.days;
+    const date = days[replay.index] ?? null;
+    byId('replay-subtitle').textContent = days.length
+      ? `${days.length} ${days.length === 1 ? 'day' : 'days'} ending ${dateLong.format(dateFrom(days.at(-1)))} · six seconds per day`
+      : 'No dates in this range';
+    byId('replay-count').textContent = String(replay.history.length);
+
+    const track = byId('replay-track');
+    track.replaceChildren(...days.map((day, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'replay-day';
+      button.dataset.index = String(index);
+      button.setAttribute('aria-current', index === replay.index ? 'true' : 'false');
+      button.textContent = dateShort.format(dateFrom(day));
+      button.title = dateLong.format(dateFrom(day));
+      button.addEventListener('click', () => {
+        stopReplay();
+        replay.index = index;
+        renderReplay();
+      });
+      return button;
+    }));
+
+    const list = byId('replay-list');
+    const totals = regionTotals(date);
+    const dayRequests = [...totals.values()].reduce((sum, entry) => sum + entry.requests, 0);
+    list.replaceChildren(...rowsOn(date)
+      .map((row) => ({ ...row, rate: row.requests ? row.errors / row.requests : null }))
+      .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1))
+      .map((row) => {
+        const item = document.createElement('li');
+        item.className = 'replay-row';
+        item.classList.toggle('hot', row.rate !== null && row.rate >= alertThreshold);
+        const service = document.createElement('span');
+        service.className = 'rl-service';
+        service.textContent = row.service;
+        const region = document.createElement('span');
+        region.className = 'rl-region';
+        region.textContent = row.region;
+        const bar = document.createElement('i');
+        bar.setAttribute('aria-hidden', 'true');
+        bar.style.setProperty('--fill', `${Math.min(100, ((row.rate ?? 0) / 0.04) * 100)}%`);
+        const rate = document.createElement('b');
+        rate.className = 'rl-rate';
+        rate.textContent = row.rate === null ? '—' : pct.format(row.rate);
+        item.setAttribute('aria-label', `${row.service} in ${row.region}: ${row.rate === null ? 'no error rate' : `${pct.format(row.rate)} error rate`}, ${nf.format(row.errors)} of ${nf.format(row.requests)} requests`);
+        item.append(service, region, bar, rate);
+        return item;
+      }));
+
+    const best = date ? replayEventsFor(date)[0] : undefined;
+    byId('replay-date').textContent = date
+      ? `${dateLong.format(dateFrom(date))} · ${nf.format(dayRequests)} requests · ${best ? `highest ${pct.format(best.rate)} in ${best.service} ${best.region}` : 'no service-region at or above 2%'}`
+      : 'No dates to replay in this range.';
+
+    const conflicts = snapshot.quality.conflicts.filter((entry) => entry.date === date);
+    const gaps = snapshot.quality.sourceGaps.filter((entry) => entry.date === date);
+    const quality = byId('replay-quality');
+    const notes = [
+      ...conflicts.map((entry) => `${entry.service} (${entry.region}) withheld: conflicting source records.`),
+      ...gaps.map((entry) => `${entry.service}: no source record.`),
+    ];
+    quality.hidden = notes.length === 0;
+    quality.textContent = notes.join(' ');
+
+    const alert = byId('replay-alert');
+    if (best && date && !replay.dismissed.has(date)) {
+      alert.hidden = false;
+      const text = document.createElement('p');
+      text.textContent = `Highest service-region rate this day: ${best.service} in ${best.region} at ${pct.format(best.rate)} (${nf.format(best.errors)} of ${nf.format(best.requests)} requests).`;
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'ghost-button';
+      open.textContent = 'Open the matching records';
+      open.addEventListener('click', () => showEvidence(best));
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'ghost-button';
+      dismiss.textContent = 'Dismiss';
+      dismiss.addEventListener('click', () => {
+        replay.dismissed.add(date);
+        renderReplay();
+      });
+      alert.replaceChildren(text, open, dismiss);
+    } else {
+      alert.hidden = true;
+      alert.replaceChildren();
+    }
+
+    const events = byId('replay-events');
+    events.replaceChildren(...replay.history.map((event) => {
+      const item = document.createElement('li');
+      item.textContent = `${dateLong.format(dateFrom(event.date))} · ${event.service} ${event.region} · ${pct.format(event.rate)} (${nf.format(event.errors)} of ${nf.format(event.requests)})`;
+      return item;
+    }));
+    byId('replay-history').hidden = replay.history.length === 0;
+
+    renderRegionList(date);
+    drawGlobe();
+    updateReplayControls();
+  }
+
   /* ---------------- orchestration ---------------- */
 
   function renderAll(playIntro = false) {
@@ -944,8 +1366,12 @@
 
     startIntro();
     renderTrendAxis();
+    rebuildReplay();
     renderAll();
+    renderReplay();
     dashboard.hidden = false;
+    resizeGlobe();
+    startGlobe();
   }
 
   /* ---------------- range, search, URL ---------------- */
@@ -1185,11 +1611,82 @@
     updateTrendHover();
   });
 
+  byId('replay-play').addEventListener('click', startReplay);
+  byId('replay-step').addEventListener('click', () => {
+    stopReplay();
+    if (!replay.days.length) return;
+    replay.index = Math.min(replay.days.length - 1, replay.index + 1);
+    renderReplay();
+  });
+  byId('replay-restart').addEventListener('click', () => {
+    stopReplay();
+    if (!replay.days.length) return;
+    replay.index = 0;
+    renderReplay();
+    startReplay();
+  });
+  byId('globe-toggle').addEventListener('click', () => {
+    globe.paused = !globe.paused;
+    const toggle = byId('globe-toggle');
+    toggle.setAttribute('aria-pressed', String(globe.paused));
+    toggle.textContent = globe.paused ? 'Resume rotation' : 'Pause rotation';
+    if (globe.paused) stopGlobe();
+    else startGlobe();
+  });
+
+  function observeMotion() {
+    if ('IntersectionObserver' in window) {
+      globeObserver = new IntersectionObserver((entries) => {
+        globe.visible = entries.some((entry) => entry.isIntersecting);
+        if (globe.visible) startGlobe();
+        else stopGlobe();
+      }, { threshold: 0.05 });
+      globeObserver.observe(byId('globe-wrap'));
+      replayObserver = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) stopReplay();
+      }, { threshold: 0.05 });
+      replayObserver.observe(byId('replay'));
+    } else {
+      globe.visible = true;
+    }
+    if ('ResizeObserver' in window) {
+      globeSizer = new ResizeObserver(() => resizeGlobe());
+      globeSizer.observe(byId('globe-wrap'));
+    }
+    reduceQuery.addEventListener?.('change', () => {
+      if (reduced()) {
+        stopGlobe();
+        drawGlobe();
+        stopReplay();
+      } else {
+        startGlobe();
+      }
+    });
+  }
+
+  async function loadGlobeMap() {
+    try {
+      const response = await fetch('/world.json');
+      if (!response.ok) throw new Error(`world.json returned ${response.status}`);
+      globeMap = await response.json();
+      drawGlobe();
+      startGlobe();
+    } catch (error) {
+      // The list below the canvas carries the same numbers, so a missing map
+      // costs the picture and nothing else.
+      console.error('World map failed to load:', error);
+      document.querySelector('.globe-note').textContent = 'The map could not be loaded. The region list below still reports each region.';
+    }
+  }
+
   window.addEventListener('popstate', () => {
     const url = readUrl();
     pendingState = { service: url.service, q: url.q };
     loadSnapshot({ params: url.params, keepVisible: Boolean(snapshot) });
   });
+
+  observeMotion();
+  loadGlobeMap();
 
   const initial = readUrl();
   if (initial.partialRange) announce('Ignoring an incomplete date range in the link; showing the full snapshot.');

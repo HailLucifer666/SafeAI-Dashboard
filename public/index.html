@@ -30,7 +30,7 @@
       <a class="navpill" href="#records">Records</a>
     </nav>
     <div class="topbar-tools">
-      <label class="scope-select" for="service"><span>Filter by service</span> <select id="service"></select></label>
+      <label class="scope-select" for="service"><span>Filter by service</span> <select id="service" aria-label="Filter by service"></select></label>
       <button class="chip chip-button" id="status-chip" type="button" aria-controls="quality-block" aria-expanded="false">—</button>
     </div>
   </div>
@@ -66,7 +66,7 @@
   <div class="tools" aria-label="Filters">
     <div class="range-tools" role="group" aria-labelledby="range-label">
       <label class="field" for="range"><span id="range-label">Date range</span>
-        <select id="range">
+        <select id="range" aria-label="Date range">
           <option value="all">Full snapshot</option>
           <option value="14">Last 14 days</option>
           <option value="7">Last 7 days</option>
@@ -74,8 +74,8 @@
         </select>
       </label>
       <div class="custom-range" id="custom-range" hidden>
-        <label class="field" for="range-from"><span>From</span><input type="date" id="range-from"></label>
-        <label class="field" for="range-to"><span>To</span><input type="date" id="range-to"></label>
+        <label class="field" for="range-from"><span>From</span><input type="date" id="range-from" aria-label="From date"></label>
+        <label class="field" for="range-to"><span>To</span><input type="date" id="range-to" aria-label="To date"></label>
       </div>
       <button class="ghost-button" id="range-retry" type="button" hidden>Try again</button>
     </div>
@@ -200,6 +200,44 @@
       </div>
       <ul id="donut-legend"></ul>
     </article>
+
+    <article class="card globe-card" aria-labelledby="globe-title">
+      <div class="card-head">
+        <div>
+          <h2 id="globe-title">Regional activity</h2>
+          <p class="sub" id="globe-subtitle">Requests by region</p>
+        </div>
+        <button class="ghost-button" id="globe-toggle" type="button" aria-pressed="false">Pause rotation</button>
+      </div>
+      <div class="globe-wrap" id="globe-wrap">
+        <canvas id="globe" aria-hidden="true"></canvas>
+      </div>
+      <p class="globe-note">Arcs group the fleet for reading; they are not a network diagram.</p>
+      <ul class="region-list" id="region-list" aria-label="Regional activity for the selected day"></ul>
+    </article>
+  </section>
+
+  <section class="card replay" id="replay" aria-labelledby="replay-title">
+    <div class="card-head">
+      <div>
+        <h2 id="replay-title">Snapshot replay</h2>
+        <p class="sub" id="replay-subtitle"></p>
+      </div>
+      <div class="replay-controls" role="group" aria-label="Replay controls">
+        <button class="ghost-button" id="replay-play" type="button" aria-pressed="false">Play</button>
+        <button class="ghost-button" id="replay-step" type="button">Step</button>
+        <button class="ghost-button" id="replay-restart" type="button">Restart</button>
+      </div>
+    </div>
+    <div class="replay-track" id="replay-track" role="group" aria-label="Replay days"></div>
+    <p class="replay-date" id="replay-date" role="status"></p>
+    <ol class="replay-list" id="replay-list"></ol>
+    <p class="replay-quality" id="replay-quality" hidden></p>
+    <div class="replay-alert" id="replay-alert" hidden></div>
+    <details class="replay-history" id="replay-history">
+      <summary>Alert history (<span id="replay-count">0</span>)</summary>
+      <ul id="replay-events"></ul>
+    </details>
   </section>
 
   <section class="card reliability" id="reliability">
@@ -233,7 +271,7 @@
       <div class="records-tools">
         <label class="field search-field" for="record-search">
           <span>Search records</span>
-          <input id="record-search" type="search" placeholder="Service, region, or date" autocomplete="off" spellcheck="false">
+          <input id="record-search" type="search" aria-label="Search records" placeholder="Service, region, or date" autocomplete="off" spellcheck="false">
         </label>
         <button class="ghost-button" id="record-search-clear" type="button" hidden>Clear</button>
       </div>

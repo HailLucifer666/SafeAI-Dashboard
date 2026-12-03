@@ -57,6 +57,7 @@ test('serves the page and its assets with the same security policy', async () =>
       ['/', /^text\/html/],
       ['/app.js', /^text\/javascript/],
       ['/style.css', /^text\/css/],
+      ['/world.json', /^application\/json/],
     ]) {
       const response = await fetch(`${origin}${path}`);
       assert.equal(response.status, 200, path);
