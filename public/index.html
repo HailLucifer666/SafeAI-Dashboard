@@ -1,99 +1,259 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
-    <title>Morning Brief</title>
-    <link rel="stylesheet" href="/style.css">
-    <script src="/app.js" defer></script>
-  </head>
-  <body>
-    <header class="masthead">
-      <div class="container masthead-inner">
-        <div>
-          <h1>Morning Brief</h1>
-          <p>Service usage and reliability</p>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Fleet Health: Service health</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div id="load-state" class="shell load-state">
+  <p id="load-message" role="status">Loading service usage…</p>
+  <button id="retry" type="button" hidden>Try again</button>
+</div>
+<div id="dashboard" hidden>
+<header class="topbar">
+  <div class="shell topbar-inner">
+    <a class="brand" href="#overview" aria-label="Fleet Health overview">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 14 14" fill="none"><rect x="1" y="1" width="5" height="5" rx="1.2" fill="currentColor"/><rect x="8" y="1" width="5" height="5" rx="1.2" fill="currentColor" opacity=".55"/><rect x="1" y="8" width="5" height="5" rx="1.2" fill="currentColor" opacity=".55"/><rect x="8" y="8" width="5" height="5" rx="1.2" fill="currentColor"/></svg>
+      </span>
+      <span>Fleet Health</span>
+    </a>
+    <nav class="navpills" aria-label="Sections">
+      <a class="navpill active" href="#overview">Overview</a>
+      <a class="navpill" href="#trend">Trend</a>
+      <a class="navpill" href="#reliability">Reliability</a>
+      <a class="navpill" href="#records">Records</a>
+    </nav>
+    <div class="topbar-tools">
+      <label class="scope-select"><span>Filter by service</span> <select id="service"></select></label>
+      <span class="chip" id="status-chip">—</span>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+  <div class="page-head" id="overview">
+    <div>
+      <p class="eyebrow" id="page-eyebrow">Operations review</p>
+      <h1>Service health</h1>
+      <p class="head-sub" id="page-subtitle"></p>
+    </div>
+    <div class="head-tools">
+      <span class="chip" id="range-pill"></span>
+      <span class="chip" id="data-through"></span>
+    </div>
+  </div>
+
+  <section class="kpi-grid" aria-label="Headline metrics">
+    <article class="card kpi">
+      <div class="kpi-head">
+        <span class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18l5-6 4 3 7-9"/></svg></span>
+        <span class="kpi-label">Requests</span>
+        <a class="kpi-arrow" href="#trend" aria-label="Open the trend panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>
+      </div>
+      <div class="kpi-value" id="stat-requests">0</div>
+      <div class="kpi-foot"><span class="delta" id="delta-requests">—</span><span class="kpi-note" id="note-requests"></span></div>
+    </article>
+
+    <article class="card kpi">
+      <div class="kpi-head">
+        <span class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span>
+        <span class="kpi-label">Request error rate</span>
+        <a class="kpi-arrow" href="#comparison" aria-label="Open the week-over-week comparison"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>
+      </div>
+      <div class="kpi-value" id="stat-rate">0%</div>
+      <div class="kpi-foot"><span class="delta" id="delta-rate">—</span><span class="kpi-note" id="note-rate"></span></div>
+    </article>
+
+    <article class="card kpi">
+      <div class="kpi-head">
+        <span class="kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg></span>
+        <span class="kpi-label">Recorded spend</span>
+        <a class="kpi-arrow" href="#records" aria-label="Open the daily records"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></a>
+      </div>
+      <div class="kpi-value" id="stat-spend">$0.00</div>
+      <div class="kpi-foot"><span class="delta" id="delta-spend">—</span><span class="kpi-note" id="note-spend"></span></div>
+    </article>
+
+    <article class="card coverage" aria-labelledby="coverage-title">
+      <h2 class="card-label" id="coverage-title">Fleet data coverage</h2>
+      <div class="gauge-wrap">
+        <svg id="gauge" viewBox="0 0 160 160" aria-hidden="true"></svg>
+        <div class="gauge-center">
+          <b id="gauge-value">—</b>
+          <span>service-day<br>coverage</span>
         </div>
-        <p id="as-of" class="as-of" hidden></p>
       </div>
-    </header>
+      <div class="coverage-note" id="gauge-note"></div>
+      <p class="coverage-definition">One service-day is one service on one date.</p>
+    </article>
+  </section>
 
-    <main class="container">
-      <div id="load-state" class="load-state">
-        <p id="load-message" role="status">Loading service usage…</p>
-        <button id="retry" type="button" hidden>Try again</button>
+  <section class="hero-grid" aria-label="Trend and comparison">
+    <article class="card trend" id="trend">
+      <div class="card-head">
+        <div>
+          <h2>Daily trend</h2>
+          <p class="sub" id="trend-subtitle"></p>
+        </div>
+        <span class="badge" id="trend-badge">Requests</span>
       </div>
 
-      <div id="dashboard" hidden>
-        <section aria-labelledby="overview-title">
-          <div class="section-heading overview-heading">
-            <div>
-              <h2 id="overview-title">Usage overview</h2>
-              <p id="reporting-period" class="muted"></p>
-            </div>
-            <div class="filter">
-              <label for="service-filter">Service</label>
-              <select id="service-filter"></select>
-            </div>
+      <div class="cct-tabs" id="trend-tabs" role="tablist" aria-label="Trend metric"></div>
+      <div class="chart-scroll" id="trend-panel" role="tabpanel">
+        <div class="cct-chart" id="trend-chart">
+          <div class="cct-y" id="trend-y" aria-hidden="true"></div>
+          <div class="cct-plot" id="trend-plot" tabindex="0" role="group" aria-label="Daily service trend">
+            <span class="cct-grid" aria-hidden="true"></span>
+            <span class="cct-grid" aria-hidden="true"></span>
+            <span class="cct-grid" aria-hidden="true"></span>
+            <span class="cct-grid" aria-hidden="true"></span>
+            <div class="cct-cols" id="trend-cols"></div>
+            <span class="cct-line" id="trend-line" aria-hidden="true"></span>
+            <div class="cct-tip" id="trend-tip" aria-live="polite"></div>
           </div>
-
-          <dl id="metrics" class="metrics">
-            <div class="metric">
-              <dt>Requests</dt>
-              <dd id="request-count"></dd>
-              <dd class="metric-note">Total traffic in the reporting period</dd>
-            </div>
-            <div class="metric metric-rate">
-              <dt>Request error rate</dt>
-              <dd id="error-rate"></dd>
-              <dd id="error-count" class="metric-note"></dd>
-            </div>
-            <div class="metric">
-              <dt>Recorded spend</dt>
-              <dd id="spend"></dd>
-              <dd id="cost-coverage" class="metric-note"></dd>
-            </div>
-          </dl>
-        </section>
-
-        <section id="investigation" class="investigation" aria-labelledby="investigation-title" hidden>
-          <div>
-            <h2 id="investigation-title"></h2>
-            <p id="investigation-detail"></p>
-          </div>
-          <button id="investigate" type="button"></button>
-        </section>
-
-        <section class="daily" aria-labelledby="daily-title">
-          <div class="section-heading daily-heading">
-            <h2 id="daily-title" tabindex="-1">Daily records</h2>
-            <p id="row-coverage" class="coverage" role="status"></p>
-          </div>
-          <details id="data-quality" class="data-quality" hidden>
-            <summary>Data quality notes</summary>
-            <ul id="quality-notes"></ul>
-          </details>
-
-          <p id="no-rows" class="empty" hidden>No usable daily records for this selection.</p>
-          <div id="records" class="table-scroll" tabindex="0" role="region" aria-labelledby="daily-title">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Service</th>
-                  <th scope="col">Region</th>
-                  <th scope="col" class="numeric">Requests</th>
-                  <th scope="col" class="numeric">Errors</th>
-                  <th scope="col" class="numeric">p95 latency</th>
-                  <th scope="col" class="numeric">Recorded spend</th>
-                </tr>
-              </thead>
-              <tbody id="daily-rows"></tbody>
-            </table>
-          </div>
-        </section>
+          <div class="cct-x" id="trend-x" aria-hidden="true"></div>
+        </div>
       </div>
-    </main>
-  </body>
+    </article>
+
+    <article class="card compare" id="comparison">
+      <div class="card-head">
+        <div>
+          <h2>Week-over-week change</h2>
+          <p class="sub">Error rate · prior vs current 7 days</p>
+        </div>
+        <span class="badge" id="compare-badge">All services</span>
+      </div>
+      <div class="compare-values">
+        <div class="cv-row">
+          <span class="cv-label">Previous 7 days <span class="cv-range" id="week-prev-range"></span></span>
+          <div class="cv-bar"><i id="bar-prev"></i></div>
+          <b id="val-prev">—</b>
+        </div>
+        <div class="cv-row">
+          <span class="cv-label">Latest 7 days <span class="cv-range" id="week-cur-range"></span></span>
+          <div class="cv-bar"><i id="bar-cur"></i></div>
+          <b id="val-cur">—</b>
+        </div>
+      </div>
+      <div class="compare-spark">
+        <div class="cs-head"><span>Daily error rate · 14 days</span><span id="compare-delta">—</span></div>
+        <svg id="compare-svg" viewBox="0 0 260 64" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="cs-axis"><span></span><span></span><span></span></div>
+      </div>
+      <div class="compare-note" id="compare-note"></div>
+    </article>
+  </section>
+
+  <section class="signal-grid" aria-label="Findings, request distribution, and data quality">
+    <article class="card signal" id="signal">
+      <p class="eyebrow">Finding</p>
+      <h2 id="signal-title">—</h2>
+      <p id="signal-copy"></p>
+      <div class="signal-big" id="signal-big"></div>
+      <div class="signal-dots" id="signal-dots" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <button class="signal-cta" id="signal-cta" type="button" hidden></button>
+      <svg id="signal-spark" viewBox="0 0 240 56" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </article>
+
+    <article class="card donut-card">
+      <div class="card-head">
+        <div>
+          <h2>Request distribution</h2>
+          <p class="sub" id="donut-subtitle">Share of requests by service</p>
+        </div>
+        <span class="badge">All services</span>
+      </div>
+      <div class="donut-wrap">
+        <svg id="donut-svg" viewBox="0 0 200 200" aria-hidden="true"></svg>
+        <div class="donut-center"><b id="donut-total">—</b><span>requests</span></div>
+      </div>
+      <ul id="donut-legend"></ul>
+    </article>
+
+    <article class="card notes-card" aria-labelledby="quality-title">
+      <div class="card-head">
+        <div>
+          <h2 id="quality-title">Fleet data quality</h2>
+          <p class="sub">Accepted records and exclusions</p>
+        </div>
+      </div>
+      <ul class="note-list">
+        <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg></span><span><b id="note-missing">—</b> service-days missing from the totals.</span></li>
+        <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></svg></span><span><b id="note-cost">—</b> of <b id="note-rows">—</b> accepted rows carry usable cost.</span></li>
+        <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></span><span><b id="note-coverage">—</b> of fleet service-days are covered.</span></li>
+        <li><span class="note-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h6"/></svg></span><span id="duplicate-note">Exact duplicates are counted once.</span></li>
+      </ul>
+      <div class="notes-strip">Conflicting records and source gaps explain missing coverage.</div>
+    </article>
+  </section>
+
+  <section class="card reliability" id="reliability">
+    <div class="card-head">
+      <div>
+        <h2>Daily error rate</h2>
+        <p class="sub">By service and day · warmer colors mean higher rates</p>
+      </div>
+      <p class="sub"><span id="heat-subtitle">Hatched = unavailable</span> <span class="scroll-hint">· swipe →</span></p>
+    </div>
+    <div class="heat-scroll">
+      <div class="heat-grid" id="heat" role="group" aria-label="Daily error rate heatmap"></div>
+    </div>
+    <div class="heat-legend" aria-hidden="true">
+      <span><span class="sw lvl1"></span> under 0.25%</span>
+      <span><span class="sw lvl2"></span> 0.25-0.5%</span>
+      <span><span class="sw lvl3"></span> 0.5-1%</span>
+      <span><span class="sw lvl4"></span> 1-2%</span>
+      <span><span class="sw lvl5"></span> 2-3.5%</span>
+      <span><span class="sw lvl6"></span> 3.5%+</span>
+      <span><span class="sw none"></span> rate unavailable</span>
+    </div>
+  </section>
+
+  <section class="card records" id="records" aria-labelledby="records-title">
+    <div class="card-head">
+      <div>
+        <h2 id="records-title" tabindex="-1">Daily records</h2>
+        <p class="sub" id="row-count" role="status"></p>
+      </div>
+      <p class="sub scroll-hint">Swipe for all columns →</p>
+    </div>
+    <p id="no-rows" class="empty" hidden>No usable daily records for this selection.</p>
+    <div id="records-table" class="table-scroll" tabindex="0" role="region" aria-labelledby="records-title">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Service</th>
+            <th scope="col">Region</th>
+            <th scope="col" class="numeric">Requests</th>
+            <th scope="col" class="numeric">Errors</th>
+            <th scope="col" class="numeric">p95 latency</th>
+            <th scope="col" class="numeric">Recorded spend</th>
+          </tr>
+        </thead>
+        <tbody id="daily-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p id="coverage-note"></p>
+    <details id="quality-block">
+      <summary>Data quality notes</summary>
+      <ul id="quality-notes"></ul>
+    </details>
+    <p>Source snapshot · service-usage.json</p>
+  </footer>
+</main>
+</div>
+</body>
 </html>

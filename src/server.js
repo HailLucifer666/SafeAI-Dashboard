@@ -50,11 +50,11 @@ async function start() {
 
   const server = createUsageServer(snapshot);
   server.once('error', error => {
-    console.error(`Could not start Morning Brief: ${error.message}`);
+    console.error(`Could not start Fleet Health: ${error.message}`);
     process.exitCode = 1;
   });
   server.listen(3000, '127.0.0.1', () => {
-    console.log('Morning Brief is running at http://localhost:3000');
+    console.log('Fleet Health is running at http://127.0.0.1:3000');
   });
 }
 

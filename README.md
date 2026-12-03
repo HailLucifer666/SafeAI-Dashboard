@@ -1,37 +1,63 @@
-# Morning Brief
+# Fleet Health
 
-Morning Brief is a service-usage dashboard for an operations lead reviewing the supplied 30-day snapshot.
+A service health dashboard for the October 2026 usage snapshot. It opens on the fleet and narrows to one service.
 
-## Run locally
+![Fleet Health dashboard](screenshot.jpg)
 
-Run this from the project directory with Node.js 24 and npm installed.
+## The one decision
+
+The page answers one question in under a minute: where is the fleet getting worse? The finding card names the service, the size and direction of the change, and links to that service's records. The rest of the page supports the answer: fleet totals, a daily trend, the week-over-week comparison, the request distribution, data quality, the heatmap, and the raw records.
+
+## Run
+
+Use Node.js 24 or later. The app uses the Node standard library and plain HTML, CSS, and JavaScript, with no dependencies to install.
 
 ```sh
 npm start
 ```
 
-Open [Morning Brief](http://localhost:3000). Run `npm test` to verify data handling. There is no dependency installation step.
+Open [Fleet Health](http://127.0.0.1:3000). In PowerShell, use `npm.cmd start` and `npm.cmd test` if another launcher intercepts `npm`.
 
-In PowerShell, use `npm.cmd start` and `npm.cmd test` if a different launcher intercepts `npm`.
+## What the page shows
 
-## What shipped
+- Use `Filter by service` to update requests, errors, error rate, recorded spend, and the daily records. Select `All services` to reset. The coverage gauge and the data quality card stay fleet-wide; the topbar status and footer notes follow the selection.
+- Switch the daily trend among requests, error rate, p95 latency, and spend. The latency trend is the median of the reported p95 values for each day.
+- The request distribution and error-rate heatmap show where traffic and errors concentrate. The heatmap covers all services; each cell divides total errors by total requests across that service's regions for the day. A day with no traffic has an unavailable rate.
+- Follow the finding from the fleet view to the service. The card applies a 0.5 percentage-point threshold across two complete weeks. Search is the largest increase in this snapshot: 0.84% for October 17 to 23 to 2.70% for October 24 to 30, 1.85 points before rounding.
+- Weekly changes need two consecutive seven-day windows with data on all 14 days and traffic in both. The spend change is unavailable when either window has no usable cost.
+- Scope: the core dashboard, service filter, finding, and data tests are built. Date range and free-text search are not.
 
-The dashboard starts with fleet totals and filters down to any of the eight services. It flags `search` because its weighted request error rate rose from 0.84% to 2.70% across consecutive seven-day windows. **Investigate search** opens that service’s daily records.
+| Selection | Service-days | Requests | Errors | Error rate | Recorded spend | Rows with usable cost |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| All services | 238/240 | 44,133,921 | 167,073 | 0.38% | $16,616.27 | 237/238 |
+| search | 30/30 | 6,930,654 | 79,002 | 1.14% | $3,314.21 | 29/30 |
 
-The October snapshot contains 238 of 240 expected service-days after cleanup. Recorded spend excludes an unexplained negative cost. The dashboard shows the cost coverage and explains the two October 19 gaps alongside the table.
+The page loads dates, services, and cleaned rows from `GET /api/usage`, then filters them in the browser. Refresh replays the dashboard for the same snapshot. With reduced motion enabled, the final values appear immediately. A failed request shows Try again; a valid empty response shows an empty state.
+
+## What I verified
+
+- The Node suite covers exact duplicates, normalized conflicts, missing values, unequal request volumes, zero-request rates, the weekly investigation, and the supplied totals.
+- The browser regression covers the intro, refresh, cancellation, exact totals, keyboard and pointer filters, the 390-pixel layout, reduced motion, retry, empty, one-day, and alternate-week data.
+- The fleet and search totals in the table come from the same cleaned snapshot the page receives.
 
 ## Data handling
 
-- One identical October 12 payments record is counted once. Two conflicting October 19 payments records are excluded because their identity cannot be confirmed. No missing service-day is invented.
-- The negative search cost on October 9 is excluded from spend. Two missing latency values are shown as unavailable.
-- Records are sorted by date. Error rate is total errors divided by total requests, and recorded spend includes only usable costs.
+An identical October 12 payments record is counted once. The conflicting October 19 payments records were withheld, and the missing October 19 web-gateway record is a separate source gap. The negative October 9 search cost is excluded from spend. Two missing p95 values appear as unavailable.
 
-The app serves the cleaned snapshot at `GET /api/usage`. The server uses Node's standard library and the page uses plain HTML, CSS, and JavaScript.
+## One thing I'd change
+
+Validate service identifiers and unique date, service, and region keys when usage is exported. An owner could then resolve an ambiguous record while its source is still available.
 
 ## Checks
 
-`npm test` covers data cleanup, the supplied totals, weekly comparison, and the API response. The dashboard was also checked in Chromium for service filtering, mobile layout, investigation, and retry after an API failure.
+```sh
+npm test
+```
 
-## One thing I’d change
+With the app running and a local Chromium executable available, run the browser regression in a second terminal. Quote the executable path if it contains spaces. The URL argument is optional and defaults to `http://127.0.0.1:3000`.
 
-Validate service identifiers and unique date, service, and region keys when usage is exported. An owner could then resolve an ambiguous record while its source is still available.
+```sh
+node scripts/browser-smoke.cjs "<absolute-chromium-executable>"
+```
+
+The browser suite writes screenshot evidence under `.cache/`.

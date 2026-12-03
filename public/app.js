@@ -1,154 +1,967 @@
-const countFormat = new Intl.NumberFormat('en-US');
-const moneyFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const percentFormat = new Intl.NumberFormat('en-US', {
-  style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
-const dateFormat = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
-});
+(() => {
+  'use strict';
 
-const byId = (id) => document.getElementById(id);
-const serviceFilter = byId('service-filter');
-const loadState = byId('load-state');
-const loadMessage = byId('load-message');
-const dashboard = byId('dashboard');
-const retry = byId('retry');
-const investigate = byId('investigate');
-const unavailable = 'Unavailable';
+  const select = document.getElementById('service');
+  const dashboard = document.getElementById('dashboard');
+  const loadState = document.getElementById('load-state');
+  const loadMessage = document.getElementById('load-message');
+  const retry = document.getElementById('retry');
+  let snapshot;
+  let dates = [];
+  let loading = false;
+  let introFrame;
+  const byId = (id) => document.getElementById(id);
+  const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const reduced = () => reduceQuery.matches;
 
-let snapshot;
+  const nf = new Intl.NumberFormat('en-US');
+  const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+  const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  const pct = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const pct1 = new Intl.NumberFormat('en-US', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const dateShort = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const dateLong = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  const rangeText = (formatter, from, to) => formatter.formatRange(from, to).replace(/\s*[–—]\s*/, '-');
 
-function calendarDate(value) {
-  return new Date(`${value}T00:00:00Z`);
-}
-
-function formatMoney(cents) {
-  return cents === null ? unavailable : moneyFormat.format(cents / 100);
-}
-
-function renderMetrics(summary, hasRows) {
-  byId('request-count').textContent = hasRows ? countFormat.format(summary.requests) : unavailable;
-  byId('error-rate').textContent = summary.errorRate === null ? unavailable : percentFormat.format(summary.errorRate);
-  byId('error-count').textContent = hasRows ? `${countFormat.format(summary.errors)} failed requests` : 'No observed traffic';
-  byId('spend').textContent = formatMoney(summary.recordedSpendCents);
-  byId('cost-coverage').textContent = `${summary.costRows} of ${summary.acceptedRows} records have usable cost`;
-  byId('row-coverage').textContent = `${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days observed`;
-}
-
-function dailyRow(row) {
-  const element = document.createElement('tr');
-  const values = [
-    dateFormat.format(calendarDate(row.date)),
-    row.service,
-    row.region,
-    countFormat.format(row.requests),
-    countFormat.format(row.errors),
-    row.p95Ms === null ? unavailable : `${countFormat.format(row.p95Ms)} ms`,
-    formatMoney(row.costCents),
-  ];
-
-  values.forEach((value, index) => {
-    const cell = document.createElement('td');
-    cell.textContent = value;
-    cell.classList.toggle('numeric', index >= 3);
-    cell.classList.toggle('unavailable', value === unavailable);
-    element.append(cell);
-  });
-  return element;
-}
-
-function formatRange({ from, to }) {
-  return dateFormat.formatRange(calendarDate(from), calendarDate(to));
-}
-
-function renderInvestigation(investigation, scope) {
-  byId('investigation').hidden = !investigation;
-  if (!investigation) return;
-  const { service, previous, current, difference } = investigation;
-  byId('investigation-title').textContent = `Rising error rate in ${service}`;
-  const points = (difference * 100).toFixed(2);
-  byId('investigation-detail').textContent = `Up ${points} percentage points, from ${percentFormat.format(previous.errorRate)} (${formatRange(previous)}) to ${percentFormat.format(current.errorRate)} (${formatRange(current)}).`;
-  investigate.hidden = scope === service;
-  investigate.textContent = `Investigate ${service}`;
-}
-
-function renderQuality({ conflicts, sourceGaps }, scope) {
-  const belongsToScope = ({ service }) => scope === 'all' || service === scope;
-  const describe = ({ date, service }) => `${service} on ${dateFormat.format(calendarDate(date))}`;
-  const notes = [
-    ...conflicts.filter(belongsToScope).map(entry =>
-      `Conflicting source records were withheld for ${describe(entry)} (${entry.region}).`),
-    ...sourceGaps.filter(belongsToScope).map(entry => `No source record for ${describe(entry)}.`),
-  ];
-  const items = notes.map(note => {
-    const item = document.createElement('li');
-    item.textContent = note;
-    return item;
-  });
-  byId('quality-notes').replaceChildren(...items);
-  byId('data-quality').hidden = notes.length === 0;
-}
-
-function renderSelection() {
-  const scope = serviceFilter.value;
-  const rows = scope === 'all' ? snapshot.rows : snapshot.rows.filter((row) => row.service === scope);
-  const hasRows = rows.length > 0;
-
-  const summary = snapshot.summaries[scope];
-  renderMetrics(summary, hasRows);
-  renderInvestigation(summary.investigation, scope);
-  renderQuality(snapshot.quality, scope);
-  const fragment = document.createDocumentFragment();
-  for (const row of rows) fragment.append(dailyRow(row));
-  byId('daily-rows').replaceChildren(fragment);
-  byId('no-rows').hidden = hasRows;
-  byId('records').hidden = !hasRows;
-}
-
-function renderSnapshot() {
-  const { from, to } = snapshot.range;
-  const asOf = byId('as-of');
-  asOf.hidden = !to;
-  if (to) asOf.textContent = `Data through ${dateFormat.format(calendarDate(to))}`;
-  byId('reporting-period').textContent = from && to
-    ? formatRange(snapshot.range)
-    : 'No reporting dates available';
-
-  serviceFilter.replaceChildren(new Option('All services', 'all'));
-  for (const service of snapshot.services) serviceFilter.add(new Option(service, service));
-  renderSelection();
-  dashboard.hidden = false;
-}
-
-async function loadSnapshot({ focusOnSuccess = false } = {}) {
-  loadState.hidden = false;
-  dashboard.hidden = true;
-  retry.hidden = !focusOnSuccess;
-  retry.disabled = true;
-  loadMessage.textContent = 'Loading service usage…';
-
-  try {
-    const response = await fetch('/api/usage');
-    if (!response.ok) throw new Error(`Usage API returned ${response.status}`);
-    snapshot = await response.json();
-    renderSnapshot();
-    loadState.hidden = true;
-    if (focusOnSuccess) serviceFilter.focus();
-  } catch {
-    loadMessage.textContent = 'Service usage could not be loaded. Try again.';
-    retry.hidden = false;
-    retry.disabled = false;
-    if (focusOnSuccess) retry.focus();
+  const DAY = 86400000;
+  const dateFrom = (value) => new Date(`${value}T00:00:00Z`);
+  function calendarDates({ from, to }) {
+    const list = [];
+    const start = Date.parse(from);
+    const end = Date.parse(to);
+    for (let time = start; time <= end; time += DAY) list.push(new Date(time).toISOString().slice(0, 10));
+    return list;
   }
-}
+  const COLORS = ['#a78bfa', '#8b5cf6', '#7c5cff', '#6366f1', '#4f46e5', '#3b82f6', '#22d3ee', '#94a3b8'];
 
-serviceFilter.addEventListener('change', renderSelection);
-investigate.addEventListener('click', () => {
-  serviceFilter.value = snapshot.summaries[serviceFilter.value].investigation.service;
-  renderSelection();
-  const dailyTitle = byId('daily-title');
-  dailyTitle.focus({ preventScroll: true });
-  dailyTitle.scrollIntoView({ block: 'start' });
-});
-retry.addEventListener('click', () => loadSnapshot({ focusOnSuccess: true }));
-loadSnapshot();
+  let selected = 'all';
+  let metricIndex = 0;
+  let activeCol = -1;
+  let metrics = [];
+
+  const rowsFor = (scope) => (scope === 'all' ? snapshot.rows : snapshot.rows.filter((row) => row.service === scope));
+  const summaryFor = (scope) => snapshot.summaries[scope];
+
+  function median(values) {
+    if (!values.length) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  function aggregateByDate(rows) {
+    const map = new Map();
+    for (const row of rows) {
+      let entry = map.get(row.date);
+      if (!entry) {
+        entry = { requests: 0, errors: 0, p95: [], costCents: 0, costRows: 0 };
+        map.set(row.date, entry);
+      }
+      entry.requests += row.requests;
+      entry.errors += row.errors;
+      if (row.p95Ms !== null) entry.p95.push(row.p95Ms);
+      if (row.costCents !== null) {
+        entry.costCents += row.costCents;
+        entry.costRows += 1;
+      }
+    }
+    return map;
+  }
+
+  function dailySeries(rows) {
+    const map = aggregateByDate(rows);
+    return dates.map((date) => {
+      const entry = map.get(date);
+      if (!entry) return { date, requests: null, errors: null, rate: null, p95: null, spend: null };
+      return {
+        date,
+        requests: entry.requests,
+        errors: entry.errors,
+        rate: entry.requests ? entry.errors / entry.requests : null,
+        p95: median(entry.p95),
+        spend: entry.costRows ? entry.costCents : null,
+      };
+    });
+  }
+
+  function weekComparison(rows) {
+    if (dates.length < 14) return null;
+    const previousDates = dates.slice(-14, -7);
+    const currentDates = dates.slice(-7);
+    const map = aggregateByDate(rows);
+    const complete = (windowDates) => windowDates.every((date) => map.has(date));
+    if (!complete(previousDates) || !complete(currentDates)) return null;
+    const total = (windowDates) => windowDates.reduce((acc, date) => {
+      const entry = map.get(date);
+      acc.req += entry.requests;
+      acc.err += entry.errors;
+      acc.cost += entry.costCents;
+      acc.costRows += entry.costRows;
+      return acc;
+    }, { req: 0, err: 0, cost: 0, costRows: 0 });
+    const previous = total(previousDates);
+    const current = total(currentDates);
+    if (!previous.req || !current.req) return null;
+    return {
+      previous,
+      current,
+      previousRate: previous.err / previous.req,
+      currentRate: current.err / current.req,
+    };
+  }
+
+  function windowDelta(rows) {
+    const comparison = weekComparison(rows);
+    if (!comparison) return null;
+    return {
+      requests: ((comparison.current.req - comparison.previous.req) / comparison.previous.req) * 100,
+      rate: (comparison.currentRate - comparison.previousRate) * 100,
+      spend: comparison.previous.cost > 0 && comparison.current.costRows > 0
+        ? ((comparison.current.cost - comparison.previous.cost) / comparison.previous.cost) * 100
+        : null,
+    };
+  }
+
+  function p95Delta(series) {
+    const end = series.length - 1;
+    const prev = series.slice(end - 13, end - 6).map((point) => point.p95).filter((value) => value !== null);
+    const cur = series.slice(end - 6).map((point) => point.p95).filter((value) => value !== null);
+    if (prev.length !== 7 || cur.length !== 7) return null;
+    const a = median(prev);
+    const b = median(cur);
+    if (!a) return null;
+    return ((b - a) / a) * 100;
+  }
+
+  function niceMax(max) {
+    if (!(max > 0)) return 1;
+    const power = Math.pow(10, Math.floor(Math.log10(max)));
+    for (const multiple of [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10]) {
+      if (multiple * power >= max) return multiple * power;
+    }
+    return 10 * power;
+  }
+
+  function fill(values, top, rows) {
+    return values.map((value) => (value <= 0 ? 0 : Math.min(rows, Math.max(1, Math.round((value / top) * rows)))));
+  }
+
+  function compactMoney(cents) {
+    return `$${compact.format(cents / 100)}`;
+  }
+
+  function signedPct(value) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
+    return `${sign}${Math.abs(value).toFixed(1)}%`;
+  }
+
+  function signedPts(value) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
+    return `${sign}${Math.abs(value).toFixed(2)} pts`;
+  }
+
+  function cancelIntro() {
+    if (introFrame !== undefined) cancelAnimationFrame(introFrame);
+    introFrame = undefined;
+    dashboard.classList.remove('is-intro');
+  }
+
+  function coverageRatio({ observedServiceDays, expectedServiceDays }) {
+    return expectedServiceDays ? observedServiceDays / expectedServiceDays : null;
+  }
+
+  function renderHeadlineNumbers(summary, playIntro = false) {
+    const fleet = summaryFor('all');
+    const values = [
+      [byId('stat-requests'), summary.acceptedRows ? summary.requests : null, (value) => nf.format(Math.round(value))],
+      [byId('stat-rate'), summary.errorRate, pct.format],
+      [byId('stat-spend'), summary.recordedSpendCents === null ? null : summary.recordedSpendCents / 100, money.format],
+      [byId('gauge-value'), coverageRatio(fleet), pct1.format],
+      [byId('donut-total'), fleet.acceptedRows ? fleet.requests : null, compact.format],
+    ];
+    const paint = (progress) => {
+      for (const [el, value, formatter] of values) {
+        el.textContent = value === null ? '—' : formatter(value * progress);
+      }
+    };
+    paint(playIntro ? 0 : 1);
+    if (!playIntro) return;
+
+    let start;
+    function frame(now) {
+      start ??= now;
+      const elapsed = reduced() ? 1 : Math.min(1, (now - start) / 900);
+      paint(1 - Math.pow(1 - elapsed, 3));
+      if (elapsed === 1) cancelIntro();
+      else introFrame = requestAnimationFrame(frame);
+    }
+    introFrame = requestAnimationFrame(frame);
+  }
+
+  function setDelta(el, value, unit, autoTone) {
+    el.classList.remove('good', 'bad');
+    if (value === null || value === undefined || !Number.isFinite(value)) {
+      el.textContent = '—';
+      el.title = 'Comparison unavailable';
+      return;
+    }
+    const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
+    el.textContent = unit === 'pts'
+      ? `${sign}${Math.abs(value).toFixed(2)} pts`
+      : `${sign}${Math.abs(value).toFixed(1)}%`;
+    el.title = 'Last 7 days vs prior 7 days';
+    if (autoTone) {
+      if (value > 0.0001) el.classList.add('bad');
+      else if (value < -0.0001) el.classList.add('good');
+    }
+  }
+
+  function icon(name) {
+    const paths = {
+      activity: 'M4 18l5-6 4 3 7-9',
+      alert: 'M12 9v4M12 17h.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+      clock: 'M12 8v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
+      card: 'M3 6h18v13H3zM3 10h18M7 15h3',
+      info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 10v6M12 7h.01',
+    };
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || paths.activity}"/></svg>`;
+  }
+
+  /* ---------------- KPI ---------------- */
+
+  function renderKpis(summary, rows) {
+    const delta = windowDelta(rows);
+
+    setDelta(byId('delta-requests'), delta ? delta.requests : null, 'pct', false);
+    setDelta(byId('delta-rate'), delta ? delta.rate : null, 'pts', true);
+    setDelta(byId('delta-spend'), delta ? delta.spend : null, 'pct', false);
+
+    byId('note-requests').textContent = `${nf.format(summary.acceptedRows)} accepted rows · ${dates.length} days`;
+    byId('note-rate').textContent = summary.acceptedRows ? `${nf.format(summary.errors)} failed requests` : 'No observed traffic';
+    byId('note-spend').textContent = `${summary.costRows} of ${summary.acceptedRows} rows usable`;
+    byId('status-chip').textContent = `${summary.observedServiceDays} / ${summary.expectedServiceDays} service-days`;
+  }
+
+  /* ---------------- cell-column trend ---------------- */
+
+  function buildMetrics(scope) {
+    const rows = rowsFor(scope);
+    const series = dailySeries(rows);
+    const summary = summaryFor(scope);
+    const delta = windowDelta(rows);
+    const p95Values = rows.map((row) => row.p95Ms).filter((value) => value !== null);
+    const p95Summary = median(p95Values);
+    const p95Change = delta ? p95Delta(series) : null;
+
+    const metric = (key, label, values, summaryText, deltaText, tone, fmt, tick, missingText, iconName) => ({
+      key, label, values, summary: summaryText, deltaText, tone, fmt, tick, missingText, icon: iconName,
+    });
+
+    return [
+      metric('requests', 'Requests', series.map((point) => point.requests),
+        summary.acceptedRows ? nf.format(summary.requests) : '—',
+        delta ? signedPct(delta.requests) : '—',
+        'flat',
+        (value) => nf.format(Math.round(value)),
+        (value) => compact.format(value).replace('.0', ''),
+        'No usable record', 'activity'),
+      metric('rate', 'Error rate', series.map((point) => point.rate),
+        summary.errorRate === null ? '—' : pct.format(summary.errorRate),
+        delta ? signedPts(delta.rate) : '—',
+        delta && delta.rate > 0.0001 ? 'bad' : delta && delta.rate < -0.0001 ? 'good' : 'flat',
+        (value) => pct.format(value),
+        (value) => pct1.format(value),
+        'Error rate unavailable', 'alert'),
+      metric('p95', 'p95 latency', series.map((point) => point.p95),
+        p95Summary === null ? '—' : `${nf.format(Math.round(p95Summary))} ms`,
+        p95Change === null ? '—' : signedPct(p95Change),
+        p95Change === null ? 'flat' : p95Change > 0.1 ? 'bad' : p95Change < -0.1 ? 'good' : 'flat',
+        (value) => `${nf.format(Math.round(value))} ms`,
+        (value) => `${Math.round(value)} ms`,
+        'No usable p95 that day', 'clock'),
+      metric('spend', 'Recorded spend', series.map((point) => point.spend),
+        summary.recordedSpendCents === null ? '—' : money.format(summary.recordedSpendCents / 100),
+        delta ? signedPct(delta.spend) : '—',
+        'flat',
+        (value) => money.format(value / 100),
+        (value) => compactMoney(value),
+        'No usable cost that day', 'card'),
+    ];
+  }
+
+  function dateTicks() {
+    return dates.map((_, index) => index)
+      .filter((index) => index % 5 === 0 || index === dates.length - 1);
+  }
+
+  function renderTrendAxis() {
+    byId('trend-x').innerHTML = dateTicks().map((index, tick, ticks) => {
+      const left = (((index + 0.5) / dates.length) * 100).toFixed(2);
+      const transform = index === 0
+        ? 'translateX(0)'
+        : index === dates.length - 1
+          ? 'translateX(-100%)'
+          : 'translateX(-50%)';
+      return `<span class="${tick % 2 && tick < ticks.length - 1 ? 'minor-tick' : ''}" style="left:${left}%;transform:${transform}">${dateShort.format(dateFrom(dates[index]))}</span>`;
+    }).join('') + '<span class="cct-pin" id="trend-pin"></span>';
+  }
+
+  function renderTrend() {
+    const m = metrics[metricIndex];
+    if (!m) return;
+    byId('trend-badge').textContent = m.label;
+    byId('trend-panel').setAttribute('aria-labelledby', `trend-tab-${metricIndex}`);
+    const range = dates.length ? rangeText(dateShort, dateFrom(dates[0]), dateFrom(dates.at(-1))) : 'No reporting dates available';
+    byId('trend-subtitle').textContent = m.key === 'p95'
+      ? `Daily median of reported p95 values · ${range}`
+      : `Daily values · ${range}`;
+
+    const top = niceMax(Math.max(0, ...m.values.filter((value) => value !== null)));
+    const levels = m.values.map((value) => (value === null ? 0 : fill([value], top, 12)[0]));
+
+    byId('trend-y').innerHTML = [1, 0.75, 0.5, 0.25].map((fraction) => (
+      `<span style="top:${(1 - fraction) * 100}%">${m.tick(top * fraction)}</span>`
+    )).join('');
+
+    byId('trend-cols').innerHTML = m.values.map((value, column) => {
+      const level = levels[column];
+      const missing = value === null;
+      const cells = Array.from({ length: 12 }, (_, row) => {
+        const classes = 'cct-cell'
+          + (row < level ? ' on' : '')
+          + (row === level - 1 && level < 12 ? ' cap' : '');
+        return `<span class="${classes}" style="--c:${column};--r:${row}"></span>`;
+      }).join('');
+      return `<div class="cct-col${column === activeCol ? ' act' : ''}${missing ? ' missing' : ''}" data-col="${column}">${cells}</div>`;
+    }).join('');
+
+    byId('trend-cols').querySelectorAll('.cct-col').forEach((column) => {
+      column.addEventListener('pointerenter', () => {
+        activeCol = Number(column.dataset.col);
+        updateTrendHover();
+      });
+      column.addEventListener('pointerdown', () => {
+        activeCol = Number(column.dataset.col);
+        updateTrendHover();
+      });
+    });
+
+    updateTrendHover();
+    const trendLabel = m.key === 'p95' ? 'Daily median of reported p95 values' : m.label;
+    byId('trend-plot').setAttribute('aria-label', `${trendLabel}. ` + (dates.length ? dates.map((date, index) => (
+      `${dateShort.format(dateFrom(date))}: ${m.values[index] === null ? m.missingText : m.fmt(m.values[index])}`
+    )).join('. ') : 'No reporting dates available'));
+    renderTrendTabs();
+  }
+
+  function updateTrendHover() {
+    const chart = byId('trend-chart');
+    const line = byId('trend-line');
+    const tip = byId('trend-tip');
+    const pin = byId('trend-pin');
+    byId('trend-cols').querySelector('.act')?.classList.remove('act');
+    if (activeCol < 0 || activeCol >= dates.length) {
+      chart.classList.remove('hot');
+      return;
+    }
+    const m = metrics[metricIndex];
+    const value = m.values[activeCol];
+    const missing = value === null;
+    const top = niceMax(Math.max(0, ...m.values.filter((item) => item !== null)));
+    const level = missing ? 0 : fill([value], top, 12)[0];
+    const position = ((activeCol + 0.5) / m.values.length) * 100;
+
+    byId('trend-cols').children[activeCol].classList.add('act');
+    chart.classList.add('hot');
+    line.style.left = `${position}%`;
+    pin.style.left = `${position}%`;
+    pin.textContent = dateShort.format(dateFrom(dates[activeCol]));
+    tip.style.left = `${position}%`;
+    tip.style.top = `clamp(26px, ${(1 - level / 12) * 100}%, calc(100% - 26px))`;
+    tip.classList.toggle('flip', position > 66);
+    tip.innerHTML = `<div class="cct-tip-d">${dateLong.format(dateFrom(dates[activeCol]))}</div><div class="cct-tip-v"><i></i>${missing ? m.missingText : m.fmt(value)}</div>`;
+  }
+
+  function renderTrendTabs() {
+    const tabs = byId('trend-tabs');
+    tabs.innerHTML = metrics.map((m, index) => `
+      <button type="button" role="tab" id="trend-tab-${index}" aria-controls="trend-panel" aria-selected="${index === metricIndex}" tabindex="${index === metricIndex ? 0 : -1}" class="cct-tab" data-i="${index}">
+        <span class="cct-tl"><span class="cct-ic">${icon(m.icon)}</span>${m.label}</span>
+        <span class="cct-tv">${m.summary}</span>
+        <span class="cct-td"><span class="${m.tone === 'good' ? 'cct-good' : m.tone === 'bad' ? 'cct-bad' : 'cct-flat'}">${m.deltaText}</span> vs. prior 7 days</span>
+      </button>`
+    ).join('') + `<span class="cct-ind" style="--k:${metricIndex}" aria-hidden="true"></span>`;
+
+    tabs.querySelectorAll('.cct-tab').forEach((button) => {
+      button.addEventListener('click', () => setMetric(Number(button.dataset.i), true));
+    });
+    tabs.onkeydown = (event) => {
+      if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? metrics.length - 1
+        : (metricIndex + (event.key === 'ArrowRight' ? 1 : metrics.length - 1)) % metrics.length;
+      setMetric(next, true);
+    };
+  }
+
+  function setMetric(index, focus) {
+    if (introFrame !== undefined) {
+      cancelIntro();
+      renderHeadlineNumbers(summaryFor(selected));
+    }
+    metricIndex = index;
+    activeCol = -1;
+    renderTrend();
+    if (focus) {
+      const button = byId('trend-tabs').querySelector(`[data-i="${index}"]`);
+      if (button) button.focus();
+    }
+  }
+
+  /* ---------------- comparison ---------------- */
+
+  const serviceLabel = (service) => service.charAt(0).toUpperCase() + service.slice(1);
+  const comparisonUnavailable = 'Comparison unavailable. Two complete seven-day windows with traffic are required.';
+
+  function comparisonNote(comparison) {
+    if (selected === 'all') {
+      const service = summaryFor('all').investigation?.service;
+      const serviceComparison = service ? weekComparison(rowsFor(service)) : null;
+      if (serviceComparison) {
+        const added = serviceComparison.current.err - serviceComparison.previous.err;
+        const rest = (comparison.current.err - serviceComparison.current.err) - (comparison.previous.err - serviceComparison.previous.err);
+        const addedText = added >= 0 ? `added ${nf.format(added)}` : `reduced by ${nf.format(Math.abs(added))}`;
+        const restText = rest >= 0 ? `added ${nf.format(rest)}` : `reduced by ${nf.format(Math.abs(rest))}`;
+        return `${serviceLabel(service)} ${addedText} errors week over week. All other services ${restText}.`;
+      }
+      return `Error rate moved from ${pct.format(comparison.previousRate)} to ${pct.format(comparison.currentRate)}.`;
+    }
+    const previousRate = pct.format(comparison.previousRate);
+    const currentRate = pct.format(comparison.currentRate);
+    if (previousRate === currentRate) {
+      return `The error rate rounds to ${currentRate} in both weeks.`;
+    }
+    const delta = (comparison.currentRate - comparison.previousRate) * 100;
+    const sign = delta > 0 ? '+' : '−';
+    const direction = delta > 0 ? 'increased' : 'decreased';
+    const change = Math.abs(delta) < 0.01 ? 'less than 0.01 pts' : `${sign}${Math.abs(delta).toFixed(2)} pts`;
+    return `Error rate ${direction} from ${previousRate} to ${currentRate} (${change}).`;
+  }
+
+  function renderComparison() {
+    const rows = rowsFor(selected);
+    const comparison = weekComparison(rows);
+    byId('compare-badge').textContent = selected === 'all' ? 'All services' : selected;
+    const previousBar = byId('bar-prev');
+    const currentBar = byId('bar-cur');
+    const note = byId('compare-note');
+    note.innerHTML = `${icon('info')}<span></span>`;
+
+    if (!comparison) {
+      previousBar.style.width = '0%';
+      currentBar.style.width = '0%';
+      byId('val-prev').textContent = '—';
+      byId('val-cur').textContent = '—';
+      note.lastElementChild.textContent = comparisonUnavailable;
+    } else {
+      const max = Math.max(comparison.previousRate, comparison.currentRate, 0.0001);
+      previousBar.style.width = `${(comparison.previousRate / max) * 100}%`;
+      currentBar.style.width = `${(comparison.currentRate / max) * 100}%`;
+      byId('val-prev').textContent = pct.format(comparison.previousRate);
+      byId('val-cur').textContent = pct.format(comparison.currentRate);
+      note.lastElementChild.textContent = comparisonNote(comparison);
+    }
+
+    const series = dailySeries(rows).slice(-14);
+    const values = series.map((point) => point.rate);
+    const width = 260;
+    const height = 64;
+    const pad = 5;
+    const max = Math.max(0.001, ...values.filter((value) => value !== null));
+    const step = (width - pad * 2) / Math.max(1, values.length - 1);
+    const x = (index) => pad + index * step;
+    const y = (value) => height - pad - (value / max) * (height - pad * 2);
+    const segments = [];
+    let current = [];
+    values.forEach((value, index) => {
+      if (value === null) {
+        if (current.length) { segments.push(current); current = []; }
+      } else {
+        current.push({ x: x(index), y: y(value) });
+      }
+    });
+    if (current.length) segments.push(current);
+    const line = segments.map((segment) => segment.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')).join(' ');
+    const area = segments.map((segment) => (
+      `M${segment[0].x.toFixed(1)} ${height - pad} `
+      + segment.map((point) => `L${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')
+      + ` L${segment[segment.length - 1].x.toFixed(1)} ${height - pad} Z`
+    )).join(' ');
+    const windowMarkup = values.length === 14
+      ? `<rect class="cs-window" x="${x(7).toFixed(1)}" y="${pad}" width="${(x(13) - x(7)).toFixed(1)}" height="${height - pad * 2}"></rect>`
+      : '';
+    const axis = document.querySelector('.cs-axis');
+    const axisIndexes = [...new Set([0, Math.min(6, series.length - 1), series.length - 1])];
+    axis.replaceChildren(...axisIndexes.filter((index) => series[index]).map((index) => {
+      const label = document.createElement('span');
+      label.textContent = dateShort.format(dateFrom(series[index].date));
+      return label;
+    }));
+    byId('compare-svg').innerHTML = `${windowMarkup}<path class="cs-area" d="${area}"></path><path class="cs-line" d="${line}" vector-effect="non-scaling-stroke"></path>`;
+    const deltaPts = comparison ? (comparison.currentRate - comparison.previousRate) * 100 : null;
+    const deltaEl = byId('compare-delta');
+    deltaEl.textContent = deltaPts === null ? '—' : `${deltaPts >= 0 ? '+' : '−'}${Math.abs(deltaPts).toFixed(2)} pts`;
+    deltaEl.className = deltaPts === null ? '' : deltaPts > 0.0001 ? 'bad-delta' : deltaPts < -0.0001 ? 'good-delta' : '';
+  }
+
+  /* ---------------- signal ---------------- */
+
+  function renderSignal(summary) {
+    const card = byId('signal');
+    const investigation = summary.investigation;
+    const cta = byId('signal-cta');
+    const spark = byId('signal-spark');
+    if (investigation) {
+      card.classList.remove('neutral');
+      byId('signal-title').textContent = `${serviceLabel(investigation.service)} error rate is rising`;
+      const describe = ({ from, to, errorRate }) => `${pct.format(errorRate)} on ${rangeText(dateShort, dateFrom(from), dateFrom(to))}`;
+      byId('signal-copy').textContent = `Error rate increased from ${describe(investigation.previous)} to ${describe(investigation.current)}.`;
+      byId('signal-big').innerHTML = `+${(investigation.difference * 100).toFixed(2)}<span>pts</span>`;
+      byId('signal-dots').hidden = false;
+      spark.hidden = false;
+      cta.hidden = selected === investigation.service;
+      cta.textContent = `View ${investigation.service} →`;
+
+      const series = dailySeries(rowsFor(investigation.service)).slice(-14);
+      const values = series.map((point) => point.rate);
+      const width = 240;
+      const height = 56;
+      const pad = 4;
+      const max = Math.max(0.001, ...values.filter((value) => value !== null));
+      const step = (width - pad * 2) / Math.max(1, values.length - 1);
+      const x = (index) => pad + index * step;
+      const y = (value) => height - pad - (value / max) * (height - pad * 2);
+      const segments = [];
+      let current = [];
+      values.forEach((value, index) => {
+        if (value === null) {
+          if (current.length) { segments.push(current); current = []; }
+        } else {
+          current.push({ x: x(index), y: y(value) });
+        }
+      });
+      if (current.length) segments.push(current);
+      const line = segments.map((segment) => segment.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')).join(' ');
+      const area = segments.map((segment) => (
+        `M${segment[0].x.toFixed(1)} ${height - pad} `
+        + segment.map((point) => `L${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')
+        + ` L${segment[segment.length - 1].x.toFixed(1)} ${height - pad} Z`
+      )).join(' ');
+      spark.innerHTML = `<path class="signal-spark-area" d="${area}"></path><path class="signal-spark-line" d="${line}" vector-effect="non-scaling-stroke"></path>`;
+    } else {
+      card.classList.add('neutral');
+      const comparable = selected === 'all'
+        ? snapshot.services.some((service) => weekComparison(rowsFor(service)) !== null)
+        : weekComparison(rowsFor(selected)) !== null;
+      if (!comparable) {
+        byId('signal-title').textContent = 'Two-week comparison unavailable';
+        byId('signal-copy').textContent = 'Two complete seven-day windows with traffic are required for at least one service in this scope.';
+      } else {
+        byId('signal-title').textContent = 'No degradation detected';
+        byId('signal-copy').textContent = selected === 'all'
+          ? 'No service with comparable windows crossed the error-rate increase threshold.'
+          : 'This service stayed below the error-rate increase threshold.';
+      }
+      byId('signal-big').innerHTML = '';
+      byId('signal-dots').hidden = true;
+      spark.hidden = true;
+      spark.innerHTML = '';
+      cta.hidden = true;
+    }
+  }
+
+  /* ---------------- donut ---------------- */
+
+  function selectDonutService(service) {
+    selectService(service);
+    [...byId('donut-legend').querySelectorAll('button')]
+      .find((control) => control.dataset.service === service).focus({ preventScroll: true });
+  }
+
+  function renderDonut() {
+    const total = snapshot.summaries.all.requests;
+    const radius = 70;
+    const circumference = 2 * Math.PI * radius;
+    const legend = document.createDocumentFragment();
+    let offset = 0;
+    let segments = '';
+    const segmentServices = [];
+
+    snapshot.services.forEach((service, index) => {
+      const serviceSummary = snapshot.summaries[service];
+      const share = total > 0 && serviceSummary.acceptedRows > 0 ? serviceSummary.requests / total : null;
+      const length = (share ?? 0) * circumference;
+      const color = COLORS[index % COLORS.length];
+      const isSelected = selected === service;
+      const dim = selected !== 'all' && !isSelected;
+      if (length > 0) {
+        segmentServices.push(service);
+        const arcFill = Math.max(1, length - 3).toFixed(2);
+        const arcGap = (circumference - length + 3).toFixed(2);
+        segments += `<circle class="donut-seg" cx="100" cy="100" r="${radius}" fill="none" stroke="${color}" stroke-width="24"
+          stroke-dasharray="${arcFill} ${arcGap}" stroke-dashoffset="${(-offset).toFixed(2)}"
+          style="--arc-full:${circumference};--arc-fill:${arcFill};--arc-gap:${arcGap}"
+          transform="rotate(-90 100 100)" opacity="${dim ? '0.18' : '1'}"></circle>`;
+      }
+      offset += length;
+
+      const item = document.createElement('li');
+      item.classList.toggle('sel', isSelected);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.service = service;
+      button.setAttribute('aria-pressed', String(isSelected));
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      dot.style.backgroundColor = color;
+      dot.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.textContent = service;
+      const label = document.createElement('b');
+      label.textContent = share === null ? 'Unavailable' : pct1.format(share);
+      button.append(dot, name, label);
+      item.append(button);
+      legend.append(item);
+      button.addEventListener('click', () => selectDonutService(service));
+    });
+
+    const svg = byId('donut-svg');
+    svg.innerHTML = segments;
+    [...svg.children].forEach((segment, index) => {
+      segment.dataset.service = segmentServices[index];
+    });
+    byId('donut-legend').replaceChildren(legend);
+  }
+
+  /* ---------------- gauge ---------------- */
+
+  function renderGauge() {
+    const observed = snapshot.summaries.all.observedServiceDays;
+    const expected = snapshot.summaries.all.expectedServiceDays;
+    const ratio = coverageRatio(summaryFor('all'));
+    const ticks = 24;
+    const filled = Math.floor((ratio ?? 0) * ticks);
+    const cx = 80;
+    const cy = 80;
+    const inner = 52;
+    const outer = 64;
+    let markup = '';
+    for (let index = 0; index < ticks; index += 1) {
+      const angle = (135 + (index / (ticks - 1)) * 270) * Math.PI / 180;
+      const x1 = cx + Math.cos(angle) * inner;
+      const y1 = cy + Math.sin(angle) * inner;
+      const x2 = cx + Math.cos(angle) * outer;
+      const y2 = cy + Math.sin(angle) * outer;
+      markup += `<line class="gauge-tick ${index < filled ? 'filled' : ''}" style="--tick-index:${index}" x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"></line>`;
+    }
+    byId('gauge').innerHTML = markup;
+    const percent = ratio === null ? '—' : pct1.format(ratio);
+    byId('gauge-note').textContent = `${observed} of ${expected} service-days`;
+    byId('note-missing').textContent = nf.format(expected - observed);
+    byId('note-cost').textContent = String(snapshot.summaries.all.costRows);
+    byId('note-rows').textContent = String(snapshot.summaries.all.acceptedRows);
+    byId('note-coverage').textContent = percent;
+  }
+
+  /* ---------------- heatmap ---------------- */
+
+  function heatLevel(rate) {
+    if (rate < 0.0025) return 'lvl1';
+    if (rate < 0.005) return 'lvl2';
+    if (rate < 0.01) return 'lvl3';
+    if (rate < 0.02) return 'lvl4';
+    if (rate < 0.035) return 'lvl5';
+    return 'lvl6';
+  }
+
+  let heatPosition = { service: null, date: null };
+
+  function moveHeatFocus(button) {
+    const grid = byId('heat');
+    const previous = grid.querySelector('.heat-cell[tabindex="0"]');
+    if (previous) previous.tabIndex = -1;
+    button.tabIndex = 0;
+    heatPosition = { service: button.dataset.service, date: button.dataset.date };
+    button.focus();
+  }
+
+  function handleHeatKey(event, serviceIndex, dateIndex, buttons) {
+    switch (event.key) {
+      case 'ArrowLeft': dateIndex -= 1; break;
+      case 'ArrowRight': dateIndex += 1; break;
+      case 'ArrowUp': serviceIndex -= 1; break;
+      case 'ArrowDown': serviceIndex += 1; break;
+      case 'Home': dateIndex = 0; break;
+      case 'End': dateIndex = dates.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const nextRow = Math.max(0, Math.min(snapshot.services.length - 1, serviceIndex));
+    const nextCol = Math.max(0, Math.min(dates.length - 1, dateIndex));
+    moveHeatFocus(buttons[nextRow][nextCol]);
+  }
+
+  function renderHeat() {
+    const grid = byId('heat');
+    const fragment = document.createDocumentFragment();
+    const dateLabels = new Set(dateTicks());
+    grid.style.setProperty('--heat-days', String(dates.length));
+    const heatSubtitle = byId('heat-subtitle');
+    heatSubtitle.textContent = dates.length
+      ? 'Hatched = unavailable rate '
+      : 'No reporting dates available';
+
+    const corner = document.createElement('span');
+    corner.className = 'heat-corner';
+    fragment.append(corner);
+    dates.forEach((date, index) => {
+      const label = document.createElement('span');
+      label.className = 'heat-date';
+      if (dateLabels.has(index)) label.textContent = String(dateFrom(date).getUTCDate());
+      fragment.append(label);
+    });
+
+    const rowsByService = new Map(snapshot.services.map((service) => [service, []]));
+    for (const row of snapshot.rows) rowsByService.get(row.service).push(row);
+    const focusService = heatPosition.service ?? snapshot.services[0];
+    const focusDate = heatPosition.date ?? dates[0];
+    const buttons = [];
+    snapshot.services.forEach((service, serviceIndex) => {
+      const isSelected = selected === service;
+      const dim = selected !== 'all' && !isSelected;
+      const label = document.createElement('button');
+      label.type = 'button';
+      label.className = 'heat-label';
+      label.classList.toggle('dim', dim);
+      label.classList.toggle('sel', isSelected);
+      label.dataset.service = service;
+      label.setAttribute('aria-pressed', String(isSelected));
+      label.textContent = service;
+      label.addEventListener('click', () => {
+        selectService(service);
+        [...grid.querySelectorAll('.heat-label')]
+          .find((control) => control.dataset.service === service).focus({ preventScroll: true });
+      });
+      fragment.append(label);
+
+      const totals = aggregateByDate(rowsByService.get(service));
+      buttons.push(dates.map((date, dateIndex) => {
+        const entry = totals.get(date);
+        const rate = entry?.requests ? entry.errors / entry.requests : null;
+        const when = dateLong.format(dateFrom(date));
+        const description = !entry ? 'no usable record' : rate === null
+          ? 'error rate unavailable because there were no requests'
+          : `${nf.format(entry.errors)} / ${nf.format(entry.requests)} errors (${pct.format(rate)})`;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `heat-cell ${rate === null ? 'none' : heatLevel(rate)}`;
+        button.style.setProperty('--day-index', dateIndex);
+        button.classList.toggle('dim', dim);
+        button.dataset.service = service;
+        button.dataset.date = date;
+        button.tabIndex = service === focusService && date === focusDate ? 0 : -1;
+        button.title = `${service} · ${when} · ${description}`;
+        button.setAttribute('aria-label', `${service} ${when}: ${rate === null ? description : `${pct.format(rate)} error rate`}`);
+        button.setAttribute('aria-pressed', String(isSelected));
+        button.addEventListener('keydown', (event) => handleHeatKey(event, serviceIndex, dateIndex, buttons));
+        button.addEventListener('click', () => {
+          heatPosition = { service, date };
+          selectService(service);
+          grid.querySelector('.heat-cell[tabindex="0"]').focus({ preventScroll: true });
+        });
+        fragment.append(button);
+        return button;
+      }));
+    });
+    grid.replaceChildren(fragment);
+  }
+
+  /* ---------------- records ---------------- */
+
+  function renderTable(rows, summary) {
+    const tbody = byId('daily-rows');
+    const fragment = document.createDocumentFragment();
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const cells = [
+        [dateLong.format(dateFrom(row.date)), ''],
+        [row.service, 'mono'],
+        [row.region, 'mono'],
+        [nf.format(row.requests), 'mono numeric'],
+        [nf.format(row.errors), 'mono numeric'],
+        [row.p95Ms === null ? 'Unavailable' : `${nf.format(row.p95Ms)} ms`, `mono numeric${row.p95Ms === null ? ' unavailable' : ''}`],
+        [row.costCents === null ? 'Unavailable' : money.format(row.costCents / 100), `mono numeric${row.costCents === null ? ' unavailable' : ''}`],
+      ];
+      for (const [text, className] of cells) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        if (className) td.className = className;
+        tr.append(td);
+      }
+      fragment.append(tr);
+    }
+    tbody.replaceChildren(fragment);
+    byId('row-count').textContent = `${nf.format(rows.length)} records · ${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days`;
+    byId('no-rows').hidden = rows.length > 0;
+    byId('records-table').hidden = rows.length === 0;
+  }
+
+  /* ---------------- footer ---------------- */
+
+  function renderFooter(summary) {
+    const relevant = (entry) => selected === 'all' || entry.service === selected;
+    const conflicts = snapshot.quality.conflicts.filter(relevant).map((entry) => `Conflicting source records withheld for ${entry.service} on ${dateLong.format(dateFrom(entry.date))} (${entry.region}).`);
+    const gaps = snapshot.quality.sourceGaps.filter(relevant).map((entry) => `No source record for ${entry.service} on ${dateLong.format(dateFrom(entry.date))}.`);
+    const notes = [...conflicts, ...gaps];
+    const list = byId('quality-notes');
+    list.replaceChildren(...notes.map((note) => {
+      const item = document.createElement('li');
+      item.textContent = note;
+      return item;
+    }));
+    byId('quality-block').hidden = notes.length === 0;
+    byId('coverage-note').textContent = `${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days observed · ${summary.costRows} of ${summary.acceptedRows} accepted rows carry usable cost.`;
+  }
+
+  /* ---------------- orchestration ---------------- */
+
+  function renderAll(playIntro = false) {
+    const summary = summaryFor(selected);
+    renderHeadlineNumbers(summary, playIntro);
+    const rows = rowsFor(selected);
+    renderKpis(summary, rows);
+    metrics = buildMetrics(selected);
+    renderTrend();
+    renderComparison();
+    renderSignal(summary);
+    renderDonut();
+    renderHeat();
+    renderTable(rows, summary);
+    renderFooter(summary);
+  }
+
+  function selectService(service) {
+    cancelIntro();
+    selected = service;
+    byId('service').value = service;
+    activeCol = -1;
+    renderAll();
+  }
+
+  function renderSnapshot() {
+    const { from, to } = snapshot.range;
+    const hasDates = dates.length > 0;
+    const month = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+    const reportingRange = hasDates ? rangeText(dateLong, dateFrom(from), dateFrom(to)) : 'No reporting dates available';
+    const serviceCount = `${snapshot.services.length} ${snapshot.services.length === 1 ? 'service' : 'services'}`;
+    byId('page-eyebrow').textContent = hasDates ? `Operations review · ${month.format(dateFrom(to))}` : 'Operations review';
+    byId('page-subtitle').textContent = `${serviceCount} · ${reportingRange}`;
+    byId('range-pill').textContent = reportingRange;
+    byId('data-through').hidden = !hasDates;
+    if (hasDates) byId('data-through').textContent = `Snapshot through ${dateLong.format(dateFrom(to))}`;
+    byId('week-prev-range').textContent = dates.length >= 14
+      ? rangeText(dateShort, dateFrom(dates.at(-14)), dateFrom(dates.at(-8))) : '—';
+    byId('week-cur-range').textContent = dates.length >= 14
+      ? rangeText(dateShort, dateFrom(dates.at(-7)), dateFrom(to)) : '—';
+    byId('donut-subtitle').textContent = hasDates ? `Share of ${dates.length}-day requests by service` : 'Share of requests by service';
+
+    select.replaceChildren(new Option('All services', 'all'));
+    for (const service of snapshot.services) select.add(new Option(service, service));
+
+    const playIntro = hasDates && !reduced();
+    dashboard.classList.toggle('is-intro', playIntro);
+    renderTrendAxis();
+    renderGauge();
+    renderAll(playIntro);
+    dashboard.hidden = false;
+  }
+
+  async function loadSnapshot(focusAfterRetry = false) {
+    if (loading) return;
+    loading = true;
+    loadState.hidden = false;
+    dashboard.hidden = true;
+    retry.hidden = !focusAfterRetry;
+    retry.disabled = true;
+    loadMessage.textContent = 'Loading service usage…';
+
+    try {
+      const response = await fetch('/api/usage');
+      if (!response.ok) throw new Error(`Usage API returned ${response.status}`);
+      snapshot = await response.json();
+      dates = calendarDates(snapshot.range);
+      renderSnapshot();
+      loadState.hidden = true;
+      if (focusAfterRetry) select.focus();
+    } catch (error) {
+      cancelIntro();
+      console.error('Service usage failed to load:', error);
+      loadMessage.textContent = 'Service usage could not be loaded. Try again.';
+      retry.hidden = false;
+      retry.disabled = false;
+      retry.focus();
+    } finally {
+      loading = false;
+    }
+  }
+
+  select.addEventListener('change', () => selectService(select.value));
+  retry.addEventListener('click', () => loadSnapshot(true));
+
+  byId('donut-svg').addEventListener('click', (event) => {
+    const segment = event.target.closest('.donut-seg');
+    if (segment) selectDonutService(segment.dataset.service);
+  });
+
+  document.querySelectorAll('.navpill').forEach((link) => {
+    link.addEventListener('click', () => {
+      document.querySelectorAll('.navpill').forEach((item) => item.classList.remove('active'));
+      link.classList.add('active');
+    });
+  });
+
+  byId('signal-cta').addEventListener('click', () => {
+    const investigation = summaryFor(selected).investigation;
+    if (!investigation) return;
+    selectService(investigation.service);
+    const recordsTitle = byId('records-title');
+    recordsTitle.focus({ preventScroll: true });
+    recordsTitle.scrollIntoView({ block: 'start' });
+  });
+
+  byId('trend-plot').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      activeCol = -1;
+      updateTrendHover();
+      return;
+    }
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const length = metrics[metricIndex].values.length;
+    if (length === 0) return;
+    if (activeCol < 0) activeCol = event.key === 'ArrowRight' ? 0 : length - 1;
+    else activeCol = Math.min(length - 1, Math.max(0, activeCol + (event.key === 'ArrowRight' ? 1 : -1)));
+    updateTrendHover();
+  });
+  byId('trend-plot').addEventListener('pointerleave', () => {
+    activeCol = -1;
+    updateTrendHover();
+  });
+  byId('trend-plot').addEventListener('blur', () => {
+    activeCol = -1;
+    updateTrendHover();
+  });
+  loadSnapshot();
+})();
