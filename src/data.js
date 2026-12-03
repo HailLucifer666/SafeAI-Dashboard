@@ -2,7 +2,16 @@ const dayMilliseconds = 86_400_000;
 const weekDays = 7;
 const minimumIncrease = 0.005;
 
-function isCalendarDate(date) {
+// A query the caller got wrong, as opposed to bad source data. The HTTP layer
+// maps this to 400 and everything else to 500, so the two never blur together.
+export class UsageRangeError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageRangeError';
+  }
+}
+
+export function isCalendarDate(date) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const timestamp = Date.parse(date);
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;
@@ -130,17 +139,46 @@ function findSourceGaps(rows, services, range) {
   return gaps;
 }
 
-export function buildSnapshot(raw) {
+// Every calendar day in the window counts, not only days that produced
+// records. A range of one day over eight services expects eight service-days
+// even when seven of them reported nothing.
+function dateSpan(range) {
+  if (range.from === null || range.to === null) return 0;
+  return (Date.parse(range.to) - Date.parse(range.from)) / dayMilliseconds + 1;
+}
+
+function resolveRange(bounds, { from, to }) {
+  if (from === undefined && to === undefined) return bounds;
+  if (from === undefined || to === undefined) {
+    throw new UsageRangeError('Supply both from and to, or neither.');
+  }
+  if (!isCalendarDate(from) || !isCalendarDate(to)) {
+    throw new UsageRangeError('from and to must be YYYY-MM-DD calendar dates.');
+  }
+  if (from > to) throw new UsageRangeError('from must be on or before to.');
+  if (bounds.from === null) throw new UsageRangeError('There is no usage data to range over.');
+  if (from < bounds.from || to > bounds.to) {
+    throw new UsageRangeError(`from and to must fall within ${bounds.from} to ${bounds.to}.`);
+  }
+  return { from, to };
+}
+
+export function buildSnapshot(raw, options = {}) {
   if (!Array.isArray(raw)) throw new Error('Expected an array of daily usage records.');
   const canonical = raw.map(canonicalRow);
+  // The service list and the bounds come from the whole dataset, never the
+  // requested window, so a narrow range still reports every service and every
+  // absent service-day instead of silently shrinking the fleet.
   const services = [...new Set(canonical.map(({ service }) => service))].sort();
   const dates = [...new Set(canonical.map(({ date }) => date))].sort();
-  const range = { from: dates[0] ?? null, to: dates.at(-1) ?? null };
-  const days = dates.length === 0
-    ? 0
-    : (Date.parse(range.to) - Date.parse(range.from)) / dayMilliseconds + 1;
+  const bounds = { from: dates[0] ?? null, to: dates.at(-1) ?? null };
+  const range = resolveRange(bounds, options);
+  const days = dateSpan(range);
 
-  const { rows, conflicts } = cleanRows(canonical);
+  const { rows: cleaned, conflicts } = cleanRows(canonical);
+  const inRange = row => range.from === null
+    || (row.date >= range.from && row.date <= range.to);
+  const rows = cleaned.filter(inRange);
   const weeks = range.to ? comparisonWeeks(range.to) : null;
   const serviceSummaries = services.map(service => {
     const scopedRows = rows.filter(row => row.service === service);
@@ -155,6 +193,9 @@ export function buildSnapshot(raw) {
     .filter(Boolean).sort((a, b) => b.difference - a.difference);
   if (largestIncrease) fleet.investigation = largestIncrease;
   const summaries = Object.fromEntries([['all', fleet], ...serviceSummaries]);
-  const quality = { conflicts, sourceGaps: findSourceGaps(canonical, services, range) };
-  return { range, services, rows, summaries, quality };
+  const quality = {
+    conflicts: conflicts.filter(inRange),
+    sourceGaps: findSourceGaps(canonical, services, range),
+  };
+  return { range, bounds, services, rows, summaries, quality };
 }
