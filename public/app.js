@@ -1,16 +1,23 @@
 (() => {
   'use strict';
 
-  const select = document.getElementById('service');
-  const dashboard = document.getElementById('dashboard');
-  const loadState = document.getElementById('load-state');
-  const loadMessage = document.getElementById('load-message');
-  const retry = document.getElementById('retry');
-  let snapshot;
-  let dates = [];
-  let loading = false;
-  let introFrame;
   const byId = (id) => document.getElementById(id);
+  const dashboard = byId('dashboard');
+  const loadState = byId('load-state');
+  const loadMessage = byId('load-message');
+  const retry = byId('retry');
+  const select = byId('service');
+  const rangeSelect = byId('range');
+  const rangeFrom = byId('range-from');
+  const rangeTo = byId('range-to');
+  const rangeRetry = byId('range-retry');
+  const recordSearch = byId('record-search');
+  const searchClear = byId('record-search-clear');
+  const qualityBlock = byId('quality-block');
+  const statusChip = byId('status-chip');
+  const liveRegion = byId('range-status');
+  const toolsNote = byId('tools-note');
+
   const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   const reduced = () => reduceQuery.matches;
 
@@ -27,20 +34,48 @@
   const dateFrom = (value) => new Date(`${value}T00:00:00Z`);
   function calendarDates({ from, to }) {
     const list = [];
-    const start = Date.parse(from);
-    const end = Date.parse(to);
-    for (let time = start; time <= end; time += DAY) list.push(new Date(time).toISOString().slice(0, 10));
+    if (!from || !to) return list;
+    for (let time = Date.parse(from); time <= Date.parse(to); time += DAY) {
+      list.push(new Date(time).toISOString().slice(0, 10));
+    }
     return list;
   }
+  const shiftDate = (value, days) => new Date(Date.parse(value) + days * DAY).toISOString().slice(0, 10);
+  const dayCount = ({ from, to }) => Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
   const COLORS = ['#a78bfa', '#8b5cf6', '#7c5cff', '#6366f1', '#4f46e5', '#3b82f6', '#22d3ee', '#94a3b8'];
 
+  let snapshot;
+  let bounds = { from: null, to: null };
+  let dates = [];
   let selected = 'all';
+  let query = '';
   let metricIndex = 0;
   let activeCol = -1;
   let metrics = [];
+  let heatPosition = { service: null, date: null };
+  let introTimer;
+  let inFlight;
+  let loadToken = 0;
+  let pendingState = null;
 
   const rowsFor = (scope) => (scope === 'all' ? snapshot.rows : snapshot.rows.filter((row) => row.service === scope));
   const summaryFor = (scope) => snapshot.summaries[scope];
+  const serviceLabel = (service) => service.charAt(0).toUpperCase() + service.slice(1);
+
+  function announce(message) {
+    liveRegion.textContent = message;
+  }
+
+  function recordRows() {
+    const rows = rowsFor(selected);
+    const needle = query.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter((row) => row.service.includes(needle)
+      || row.region.toLowerCase().includes(needle)
+      || row.date.startsWith(needle)
+      || dateLong.format(dateFrom(row.date)).toLowerCase().includes(needle)
+      || dateShort.format(dateFrom(row.date)).toLowerCase().includes(needle));
+  }
 
   function median(values) {
     if (!values.length) return null;
@@ -162,9 +197,20 @@
     return `${sign}${Math.abs(value).toFixed(2)} pts`;
   }
 
+  /* ---------------- intro ---------------- */
+
+  // Headline values are painted exact on the first frame; only the charts
+  // fill. Counting numbers up from zero would show a false reading for most of
+  // a second, and the page's job is to be read, not to perform.
+  function startIntro() {
+    if (!dates.length || reduced()) return;
+    dashboard.classList.add('is-intro');
+    clearTimeout(introTimer);
+    introTimer = setTimeout(cancelIntro, 960);
+  }
+
   function cancelIntro() {
-    if (introFrame !== undefined) cancelAnimationFrame(introFrame);
-    introFrame = undefined;
+    clearTimeout(introTimer);
     dashboard.classList.remove('is-intro');
   }
 
@@ -172,7 +218,7 @@
     return expectedServiceDays ? observedServiceDays / expectedServiceDays : null;
   }
 
-  function renderHeadlineNumbers(summary, playIntro = false) {
+  function renderHeadlineNumbers(summary) {
     const fleet = summaryFor('all');
     const values = [
       [byId('stat-requests'), summary.acceptedRows ? summary.requests : null, (value) => nf.format(Math.round(value))],
@@ -181,23 +227,9 @@
       [byId('gauge-value'), coverageRatio(fleet), pct1.format],
       [byId('donut-total'), fleet.acceptedRows ? fleet.requests : null, compact.format],
     ];
-    const paint = (progress) => {
-      for (const [el, value, formatter] of values) {
-        el.textContent = value === null ? '—' : formatter(value * progress);
-      }
-    };
-    paint(playIntro ? 0 : 1);
-    if (!playIntro) return;
-
-    let start;
-    function frame(now) {
-      start ??= now;
-      const elapsed = reduced() ? 1 : Math.min(1, (now - start) / 900);
-      paint(1 - Math.pow(1 - elapsed, 3));
-      if (elapsed === 1) cancelIntro();
-      else introFrame = requestAnimationFrame(frame);
+    for (const [element, value, formatter] of values) {
+      element.textContent = value === null ? '—' : formatter(value);
     }
-    introFrame = requestAnimationFrame(frame);
   }
 
   function setDelta(el, value, unit, autoTone) {
@@ -241,7 +273,7 @@
     byId('note-requests').textContent = `${nf.format(summary.acceptedRows)} accepted rows · ${dates.length} days`;
     byId('note-rate').textContent = summary.acceptedRows ? `${nf.format(summary.errors)} failed requests` : 'No observed traffic';
     byId('note-spend').textContent = `${summary.costRows} of ${summary.acceptedRows} rows usable`;
-    byId('status-chip').textContent = `${summary.observedServiceDays} / ${summary.expectedServiceDays} service-days`;
+    statusChip.textContent = `${summary.observedServiceDays} / ${summary.expectedServiceDays} service-days`;
   }
 
   /* ---------------- cell-column trend ---------------- */
@@ -407,10 +439,8 @@
   }
 
   function setMetric(index, focus) {
-    if (introFrame !== undefined) {
-      cancelIntro();
-      renderHeadlineNumbers(summaryFor(selected));
-    }
+    cancelIntro();
+    highlightComparison(false);
     metricIndex = index;
     activeCol = -1;
     renderTrend();
@@ -422,8 +452,12 @@
 
   /* ---------------- comparison ---------------- */
 
-  const serviceLabel = (service) => service.charAt(0).toUpperCase() + service.slice(1);
   const comparisonUnavailable = 'Comparison unavailable. Two complete seven-day windows with traffic are required.';
+
+  function highlightComparison(on) {
+    byId('comparison').classList.toggle('is-highlighted', on);
+    byId('week-current').classList.toggle('is-highlighted', on);
+  }
 
   function comparisonNote(comparison) {
     if (selected === 'all') {
@@ -516,70 +550,60 @@
     deltaEl.className = deltaPts === null ? '' : deltaPts > 0.0001 ? 'bad-delta' : deltaPts < -0.0001 ? 'good-delta' : '';
   }
 
-  /* ---------------- signal ---------------- */
+  /* ---------------- finding ---------------- */
 
-  function renderSignal(summary) {
-    const card = byId('signal');
+  // The page's lead answer. It reports the selected scope, and adds the fleet
+  // attribution only when this service is the one driving the fleet movement.
+  function attributionSentence(service) {
+    const fleetWeeks = weekComparison(snapshot.rows);
+    const serviceWeeks = weekComparison(rowsFor(service));
+    if (!fleetWeeks || !serviceWeeks) return '';
+    const net = fleetWeeks.current.err - fleetWeeks.previous.err;
+    const added = serviceWeeks.current.err - serviceWeeks.previous.err;
+    if (net <= 0) return `${serviceLabel(service)} added ${nf.format(added)} errors while the fleet total did not rise.`;
+    return `${serviceLabel(service)} added ${nf.format(added)} of the fleet's ${nf.format(net)} net new errors (${pct1.format(added / net)}).`;
+  }
+
+  function renderFinding(summary) {
+    const card = byId('finding');
     const investigation = summary.investigation;
-    const cta = byId('signal-cta');
-    const spark = byId('signal-spark');
-    if (investigation) {
-      card.classList.remove('neutral');
-      byId('signal-title').textContent = `${serviceLabel(investigation.service)} error rate is rising`;
-      const describe = ({ from, to, errorRate }) => `${pct.format(errorRate)} on ${rangeText(dateShort, dateFrom(from), dateFrom(to))}`;
-      byId('signal-copy').textContent = `Error rate increased from ${describe(investigation.previous)} to ${describe(investigation.current)}.`;
-      byId('signal-big').innerHTML = `+${(investigation.difference * 100).toFixed(2)}<span>pts</span>`;
-      byId('signal-dots').hidden = false;
-      spark.hidden = false;
-      cta.hidden = selected === investigation.service;
-      cta.textContent = `View ${investigation.service} →`;
+    const deltaEl = byId('finding-delta');
+    const attribution = byId('finding-attribution');
+    const cta = byId('finding-cta');
 
-      const series = dailySeries(rowsFor(investigation.service)).slice(-14);
-      const values = series.map((point) => point.rate);
-      const width = 240;
-      const height = 56;
-      const pad = 4;
-      const max = Math.max(0.001, ...values.filter((value) => value !== null));
-      const step = (width - pad * 2) / Math.max(1, values.length - 1);
-      const x = (index) => pad + index * step;
-      const y = (value) => height - pad - (value / max) * (height - pad * 2);
-      const segments = [];
-      let current = [];
-      values.forEach((value, index) => {
-        if (value === null) {
-          if (current.length) { segments.push(current); current = []; }
-        } else {
-          current.push({ x: x(index), y: y(value) });
-        }
-      });
-      if (current.length) segments.push(current);
-      const line = segments.map((segment) => segment.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')).join(' ');
-      const area = segments.map((segment) => (
-        `M${segment[0].x.toFixed(1)} ${height - pad} `
-        + segment.map((point) => `L${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')
-        + ` L${segment[segment.length - 1].x.toFixed(1)} ${height - pad} Z`
-      )).join(' ');
-      spark.innerHTML = `<path class="signal-spark-area" d="${area}"></path><path class="signal-spark-line" d="${line}" vector-effect="non-scaling-stroke"></path>`;
-    } else {
-      card.classList.add('neutral');
+    if (!investigation) {
       const comparable = selected === 'all'
         ? snapshot.services.some((service) => weekComparison(rowsFor(service)) !== null)
         : weekComparison(rowsFor(selected)) !== null;
-      if (!comparable) {
-        byId('signal-title').textContent = 'Two-week comparison unavailable';
-        byId('signal-copy').textContent = 'Two complete seven-day windows with traffic are required for at least one service in this scope.';
-      } else {
-        byId('signal-title').textContent = 'No degradation detected';
-        byId('signal-copy').textContent = selected === 'all'
-          ? 'No service with comparable windows crossed the error-rate increase threshold.'
-          : 'This service stayed below the error-rate increase threshold.';
-      }
-      byId('signal-big').innerHTML = '';
-      byId('signal-dots').hidden = true;
-      spark.hidden = true;
-      spark.innerHTML = '';
+      card.classList.add('neutral');
+      byId('finding-title').textContent = comparable ? 'No degradation detected' : 'Comparison unavailable';
+      byId('finding-copy').textContent = comparable
+        ? (selected === 'all'
+          ? 'No service with two complete seven-day windows crossed the 0.50-point error rate threshold in this range.'
+          : 'This service stayed below the 0.50-point threshold in this range.')
+        : 'Two complete seven-day windows with traffic are required for at least one service in this scope.';
+      attribution.hidden = true;
+      deltaEl.textContent = 'No high-confidence increase';
+      deltaEl.classList.add('quiet');
+      byId('finding-weeks').textContent = '';
       cta.hidden = true;
+      return;
     }
+
+    card.classList.remove('neutral');
+    deltaEl.classList.remove('quiet');
+    byId('finding-title').textContent = `${serviceLabel(investigation.service)} error rate is rising`;
+    byId('finding-copy').textContent = `Error rate rose from ${pct.format(investigation.previous.errorRate)} to ${pct.format(investigation.current.errorRate)} across two complete weeks.`;
+    deltaEl.textContent = `+${(investigation.difference * 100).toFixed(2)} points`;
+    byId('finding-weeks').textContent = `${rangeText(dateShort, dateFrom(investigation.previous.from), dateFrom(investigation.previous.to))} → ${rangeText(dateShort, dateFrom(investigation.current.from), dateFrom(investigation.current.to))}`;
+    cta.hidden = false;
+    cta.textContent = `Show the ${investigation.service} error rate trend`;
+
+    const fleetInvestigation = summaryFor('all').investigation;
+    const sentence = fleetInvestigation && fleetInvestigation.service === investigation.service
+      ? attributionSentence(investigation.service) : '';
+    attribution.textContent = sentence;
+    attribution.hidden = !sentence;
   }
 
   /* ---------------- donut ---------------- */
@@ -686,8 +710,6 @@
     return 'lvl6';
   }
 
-  let heatPosition = { service: null, date: null };
-
   function moveHeatFocus(button) {
     const grid = byId('heat');
     const previous = grid.querySelector('.heat-cell[tabindex="0"]');
@@ -718,8 +740,7 @@
     const fragment = document.createDocumentFragment();
     const dateLabels = new Set(dateTicks());
     grid.style.setProperty('--heat-days', String(dates.length));
-    const heatSubtitle = byId('heat-subtitle');
-    heatSubtitle.textContent = dates.length
+    byId('heat-subtitle').textContent = dates.length
       ? 'Hatched = unavailable rate '
       : 'No reporting dates available';
 
@@ -813,9 +834,19 @@
       fragment.append(tr);
     }
     tbody.replaceChildren(fragment);
-    byId('row-count').textContent = `${nf.format(rows.length)} records · ${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days`;
-    byId('no-rows').hidden = rows.length > 0;
+
+    const needle = query.trim();
+    const scopeTotal = summary.acceptedRows;
+    byId('row-count').textContent = needle
+      ? `${nf.format(rows.length)} of ${nf.format(scopeTotal)} records match “${needle}” · ${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days`
+      : `${nf.format(rows.length)} records · ${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days`;
+    const empty = byId('no-rows');
+    empty.hidden = rows.length > 0;
+    empty.textContent = needle
+      ? `No records match “${needle}”. Clear the search to see all ${nf.format(scopeTotal)} records.`
+      : 'No usable daily records for this selection.';
     byId('records-table').hidden = rows.length === 0;
+    searchClear.hidden = !needle;
   }
 
   /* ---------------- footer ---------------- */
@@ -831,33 +862,47 @@
       item.textContent = note;
       return item;
     }));
-    byId('quality-block').hidden = notes.length === 0;
     byId('coverage-note').textContent = `${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days observed · ${summary.costRows} of ${summary.acceptedRows} accepted rows carry usable cost.`;
   }
 
   /* ---------------- orchestration ---------------- */
 
   function renderAll(playIntro = false) {
+    void playIntro;
     const summary = summaryFor(selected);
-    renderHeadlineNumbers(summary, playIntro);
-    const rows = rowsFor(selected);
-    renderKpis(summary, rows);
+    renderKpis(summary, rowsFor(selected));
     metrics = buildMetrics(selected);
     renderTrend();
     renderComparison();
-    renderSignal(summary);
+    renderFinding(summary);
     renderDonut();
     renderHeat();
-    renderTable(rows, summary);
+    renderTable(recordRows(), summary);
     renderFooter(summary);
+    renderHeadlineNumbers(summary);
+    renderGauge();
   }
 
   function selectService(service) {
     cancelIntro();
+    highlightComparison(false);
     selected = service;
-    byId('service').value = service;
+    select.value = service;
     activeCol = -1;
+    // The heat cursor is deliberately preserved: clicking a cell selects that
+    // service and must land focus back on the same cell. Only a range change
+    // resets it, because a range change can remove the date it pointed at.
     renderAll();
+    syncUrl(false);
+  }
+
+  function rangeChoice() {
+    const { from, to } = snapshot.range;
+    if (!from || !bounds.from) return 'all';
+    if (from === bounds.from && to === bounds.to) return 'all';
+    if (to !== bounds.to) return 'custom';
+    const days = dayCount(snapshot.range);
+    return days === 14 ? '14' : days === 7 ? '7' : 'custom';
   }
 
   function renderSnapshot() {
@@ -879,46 +924,219 @@
 
     select.replaceChildren(new Option('All services', 'all'));
     for (const service of snapshot.services) select.add(new Option(service, service));
+    select.value = snapshot.services.includes(selected) ? selected : 'all';
+    selected = select.value;
+    // State can arrive from a URL, a Back/Forward step or a retry, so the
+    // controls are painted from it rather than assumed to already match.
+    recordSearch.value = query;
 
-    const playIntro = hasDates && !reduced();
-    dashboard.classList.toggle('is-intro', playIntro);
+    const choice = rangeChoice();
+    rangeSelect.value = choice;
+    byId('custom-range').hidden = choice !== 'custom';
+    if (bounds.from) {
+      for (const input of [rangeFrom, rangeTo]) {
+        input.min = bounds.from;
+        input.max = bounds.to;
+      }
+    }
+    rangeFrom.value = from ?? '';
+    rangeTo.value = to ?? '';
+
+    startIntro();
     renderTrendAxis();
-    renderGauge();
-    renderAll(playIntro);
+    renderAll();
     dashboard.hidden = false;
   }
 
-  async function loadSnapshot(focusAfterRetry = false) {
-    if (loading) return;
-    loading = true;
-    loadState.hidden = false;
-    dashboard.hidden = true;
-    retry.hidden = !focusAfterRetry;
-    retry.disabled = true;
-    loadMessage.textContent = 'Loading service usage…';
+  /* ---------------- range, search, URL ---------------- */
+
+  function syncUrl(push) {
+    const params = new URLSearchParams();
+    if (selected !== 'all') params.set('service', selected);
+    const { from, to } = snapshot.range;
+    if (from && bounds.from && (from !== bounds.from || to !== bounds.to)) {
+      params.set('from', from);
+      params.set('to', to);
+    }
+    if (query.trim()) params.set('q', query.trim());
+    const search = params.toString();
+    const next = `${location.pathname}${search ? `?${search}` : ''}${location.hash}`;
+    history[push ? 'pushState' : 'replaceState'](null, '', next);
+  }
+
+  function readUrl() {
+    const params = new URLSearchParams(location.search);
+    const from = params.get('from');
+    const to = params.get('to');
+    return {
+      params: from && to ? { from, to } : null,
+      partialRange: Boolean(from) !== Boolean(to),
+      service: params.get('service') ?? 'all',
+      q: params.get('q') ?? '',
+    };
+  }
+
+  function setRangeBusy(busy) {
+    rangeSelect.disabled = busy;
+    rangeFrom.disabled = busy;
+    rangeTo.disabled = busy;
+    toolsNote.textContent = busy ? 'Updating…' : '';
+  }
+
+  function rangeLabel({ from, to }) {
+    return from ? rangeText(dateLong, dateFrom(from), dateFrom(to)) : 'the full snapshot';
+  }
+
+  async function loadSnapshot({ params = null, keepVisible = false, push = false, focusAfterRetry = false, notice = '' } = {}) {
+    const token = ++loadToken;
+    inFlight?.abort();
+    const controller = new AbortController();
+    inFlight = controller;
+
+    if (keepVisible) {
+      setRangeBusy(true);
+      rangeRetry.hidden = true;
+    } else {
+      loadState.hidden = false;
+      dashboard.hidden = true;
+      loadMessage.textContent = 'Loading service usage…';
+      retry.hidden = !focusAfterRetry;
+      retry.disabled = true;
+    }
 
     try {
-      const response = await fetch('/api/usage');
-      if (!response.ok) throw new Error(`Usage API returned ${response.status}`);
-      snapshot = await response.json();
+      const search = params ? `?${new URLSearchParams(params).toString()}` : '';
+      const response = await fetch(`/api/usage${search}`, { signal: controller.signal });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null);
+        const failure = new Error(detail?.error || `Usage API returned ${response.status}`);
+        failure.status = response.status;
+        throw failure;
+      }
+      const body = await response.json();
+      if (token !== loadToken) return;
+
+      snapshot = body;
+      bounds = body.bounds ?? body.range;
       dates = calendarDates(snapshot.range);
+      if (pendingState) {
+        selected = snapshot.services.includes(pendingState.service) ? pendingState.service : 'all';
+        query = pendingState.q;
+        pendingState = null;
+      }
+      if (!snapshot.services.includes(selected)) selected = 'all';
+      activeCol = -1;
+      heatPosition = { service: null, date: null };
+
       renderSnapshot();
+      syncUrl(push);
       loadState.hidden = true;
+      setRangeBusy(false);
+      rangeRetry.hidden = true;
+      toolsNote.textContent = notice;
+      const summarySentence = `${rangeLabel(snapshot.range)}: ${nf.format(snapshot.summaries.all.requests)} requests, ${snapshot.summaries.all.errorRate === null ? 'no error rate' : pct.format(snapshot.summaries.all.errorRate)} error rate.`;
+      announce(notice ? `${notice} ${summarySentence}` : summarySentence);
       if (focusAfterRetry) select.focus();
     } catch (error) {
-      cancelIntro();
-      console.error('Service usage failed to load:', error);
-      loadMessage.textContent = 'Service usage could not be loaded. Try again.';
-      retry.hidden = false;
-      retry.disabled = false;
-      retry.focus();
+      if (error.name === 'AbortError' || token !== loadToken) return;
+      setRangeBusy(false);
+      // A hand-edited link can name a range the data cannot answer. Say so,
+      // then show the snapshot the page can still be useful with.
+      if (!keepVisible && params && error.status === 400) {
+        return loadSnapshot({
+          notice: `The date range in this link cannot be answered (${error.message.replace(/\.$/, '')}), so the full snapshot is shown.`,
+        });
+      }
+      if (keepVisible) {
+        console.error('Service usage range failed to load:', error);
+        toolsNote.textContent = `Could not update the range. ${error.message}`;
+        rangeRetry.hidden = false;
+        rangeRetry.focus();
+        announce('The previous date range is still shown because the new one could not be loaded.');
+      } else {
+        cancelIntro();
+        console.error('Service usage failed to load:', error);
+        loadMessage.textContent = 'Service usage could not be loaded. Try again.';
+        retry.hidden = false;
+        retry.disabled = false;
+        retry.focus();
+      }
     } finally {
-      loading = false;
+      if (token === loadToken) inFlight = undefined;
     }
   }
 
+  function requestRange(params) {
+    cancelIntro();
+    return loadSnapshot({ params, keepVisible: Boolean(snapshot), push: true });
+  }
+
+  rangeSelect.addEventListener('change', () => {
+    const choice = rangeSelect.value;
+    if (choice === 'custom') {
+      byId('custom-range').hidden = false;
+      rangeFrom.focus();
+      return;
+    }
+    if (!bounds.from) return;
+    if (choice === 'all') requestRange(null);
+    else {
+      const days = Number(choice);
+      requestRange({ from: shiftDate(bounds.to, -(days - 1)), to: bounds.to });
+    }
+  });
+
+  function customRangeChanged() {
+    if (rangeSelect.value !== 'custom') return;
+    let from = rangeFrom.value;
+    let to = rangeTo.value;
+    if (!from || !to) return;
+    if (from > to) {
+      to = from;
+      rangeTo.value = to;
+    }
+    requestRange({ from, to });
+  }
+  rangeFrom.addEventListener('change', customRangeChanged);
+  rangeTo.addEventListener('change', customRangeChanged);
+  rangeRetry.addEventListener('click', () => {
+    const choice = rangeSelect.value;
+    if (choice === 'all') requestRange(null);
+    else if (choice === 'custom') customRangeChanged();
+    else requestRange({ from: shiftDate(bounds.to, -(Number(choice) - 1)), to: bounds.to });
+  });
+
+  recordSearch.addEventListener('input', () => {
+    query = recordSearch.value;
+    renderTable(recordRows(), summaryFor(selected));
+    syncUrl(false);
+  });
+  function clearSearch() {
+    query = '';
+    recordSearch.value = '';
+    renderTable(recordRows(), summaryFor(selected));
+    syncUrl(false);
+    recordSearch.focus();
+  }
+  searchClear.addEventListener('click', clearSearch);
+  recordSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && query) {
+      event.preventDefault();
+      clearSearch();
+    }
+  });
+
+  statusChip.addEventListener('click', () => {
+    qualityBlock.open = true;
+    qualityBlock.querySelector('summary').focus();
+    qualityBlock.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+  });
+  qualityBlock.addEventListener('toggle', () => statusChip.setAttribute('aria-expanded', String(qualityBlock.open)));
+
+  /* ---------------- events ---------------- */
+
   select.addEventListener('change', () => selectService(select.value));
-  retry.addEventListener('click', () => loadSnapshot(true));
+  retry.addEventListener('click', () => loadSnapshot({ focusAfterRetry: true }));
 
   byId('donut-svg').addEventListener('click', (event) => {
     const segment = event.target.closest('.donut-seg');
@@ -932,13 +1150,16 @@
     });
   });
 
-  byId('signal-cta').addEventListener('click', () => {
+  byId('finding-cta').addEventListener('click', () => {
     const investigation = summaryFor(selected).investigation;
     if (!investigation) return;
     selectService(investigation.service);
-    const recordsTitle = byId('records-title');
-    recordsTitle.focus({ preventScroll: true });
-    recordsTitle.scrollIntoView({ block: 'start' });
+    setMetric(1, false);
+    highlightComparison(true);
+    announce(`Showing the ${investigation.service} error rate trend and the latest comparison week.`);
+    const heading = byId('trend-title');
+    heading.focus({ preventScroll: true });
+    byId('trend').scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
   });
 
   byId('trend-plot').addEventListener('keydown', (event) => {
@@ -963,5 +1184,15 @@
     activeCol = -1;
     updateTrendHover();
   });
-  loadSnapshot();
+
+  window.addEventListener('popstate', () => {
+    const url = readUrl();
+    pendingState = { service: url.service, q: url.q };
+    loadSnapshot({ params: url.params, keepVisible: Boolean(snapshot) });
+  });
+
+  const initial = readUrl();
+  if (initial.partialRange) announce('Ignoring an incomplete date range in the link; showing the full snapshot.');
+  pendingState = { service: initial.service, q: initial.q };
+  loadSnapshot({ params: initial.params });
 })();
