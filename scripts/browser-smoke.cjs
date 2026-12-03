@@ -342,7 +342,7 @@ async function checkDashboard(client, actions, api) {
 // comparing raw deltas after formatting, and treating fleet coverage as service
 // eligibility each failed its named assertion. Healthy startup, a true zero
 // rate, and the fleet comparison with complete calendar coverage still pass.
-async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
+async function checkFailureAndFixtures(client, actions, buildSnapshot, errors, diagnostics) {
   const { evaluate, read, count, focused, key } = actions;
   const apiUrl = new URL('/api/usage', url).href;
   let waiting;
@@ -366,6 +366,7 @@ async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
   assert.match(await read('#load-message'), /Loading/i);
   await reply(503, { error: 'Expected browser test failure' });
   await until(() => focused('#retry'), 'retry focus');
+  await until(() => diagnostics.length === 1, 'expected failure diagnostic');
   assert.equal(await evaluate('document.querySelector("#dashboard").hidden'), true);
   assert.match(await read('#load-message'), /could not|unable|couldn.t/i);
   await key('Enter', 13);
@@ -408,7 +409,9 @@ async function checkFailureAndFixtures(client, actions, buildSnapshot, errors) {
   assert.match(await cell('quiet'), /0\.00%/, 'positive traffic with zero errors is a real zero');
   assert.match(await cell('conflicted'), /no usable record/i);
   assert.match(await read('#compare-note'), /unavailable/i);
+  assert.equal(await count('#compare-svg rect.cs-window'), 0, 'one-day data has no two-week highlight');
   assert.equal(await count('#donut-legend button b'), 5, 'each service keeps its share label');
+  assert.equal(await read('#donut-legend button[data-service="conflicted"] b'), 'Unavailable', 'a withheld service has no share');
   assert.equal(await count('#donut-legend button span b'), 0, 'API text is not parsed as child HTML');
   await evaluate('(() => { const select = document.querySelector("#service"); select.value = "conflicted";'
     + 'select.dispatchEvent(new Event("change")); })()');
@@ -471,12 +474,20 @@ async function main() {
     const { client } = session;
     const actions = browserActions(client);
     const errors = [];
+    const diagnostics = [];
     let fetches = 0;
     client.on('Runtime.exceptionThrown', ({ exceptionDetails }) => {
       errors.push(exceptionDetails.exception?.description || exceptionDetails.text);
     });
     client.on('Runtime.consoleAPICalled', ({ type, args }) => {
-      if (type === 'error') errors.push(args.map((arg) => arg.value ?? arg.description).join(' '));
+      if (type !== 'error') return;
+      const message = args.map((arg) => arg.value ?? arg.description).join(' ');
+      // The deliberate 503 fixture is expected to log one diagnostic.
+      if (message.includes('Usage API returned 503')) {
+        diagnostics.push(message);
+        return;
+      }
+      errors.push(message);
     });
     client.on('Network.requestWillBeSent', ({ request }) => {
       if (request.url === new URL('/api/usage', url).href) fetches++;
@@ -564,7 +575,7 @@ async function main() {
     await screenshot(client, 'service-health-mobile.png');
 
     const { buildSnapshot } = await import('../src/data.js');
-    await checkFailureAndFixtures(client, actions, buildSnapshot, errors);
+    await checkFailureAndFixtures(client, actions, buildSnapshot, errors, diagnostics);
     assert.equal(fetches, 10, 'pending failure, one retry, and one fetch per alternate snapshot');
     console.log('Service health browser smoke passed: zero-to-fill intro, refresh, cancellation, exact totals, keyboard and pointer filters, responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
   } finally {

@@ -499,8 +499,9 @@
       + segment.map((point) => `L${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ')
       + ` L${segment[segment.length - 1].x.toFixed(1)} ${height - pad} Z`
     )).join(' ');
-    const windowStart = x(7).toFixed(1);
-    const windowWidth = (values.length === 14 ? x(13) - x(7) : 0).toFixed(1);
+    const windowMarkup = values.length === 14
+      ? `<rect class="cs-window" x="${x(7).toFixed(1)}" y="${pad}" width="${(x(13) - x(7)).toFixed(1)}" height="${height - pad * 2}"></rect>`
+      : '';
     const axis = document.querySelector('.cs-axis');
     const axisIndexes = [...new Set([0, Math.min(6, series.length - 1), series.length - 1])];
     axis.replaceChildren(...axisIndexes.filter((index) => series[index]).map((index) => {
@@ -508,7 +509,7 @@
       label.textContent = dateShort.format(dateFrom(series[index].date));
       return label;
     }));
-    byId('compare-svg').innerHTML = `<rect class="cs-window" x="${windowStart}" y="${pad}" width="${windowWidth}" height="${height - pad * 2}"></rect><path class="cs-area" d="${area}"></path><path class="cs-line" d="${line}" vector-effect="non-scaling-stroke"></path>`;
+    byId('compare-svg').innerHTML = `${windowMarkup}<path class="cs-area" d="${area}"></path><path class="cs-line" d="${line}" vector-effect="non-scaling-stroke"></path>`;
     const deltaPts = comparison ? (comparison.currentRate - comparison.previousRate) * 100 : null;
     const deltaEl = byId('compare-delta');
     deltaEl.textContent = deltaPts === null ? '—' : `${deltaPts >= 0 ? '+' : '−'}${Math.abs(deltaPts).toFixed(2)} pts`;
@@ -599,7 +600,8 @@
     const segmentServices = [];
 
     snapshot.services.forEach((service, index) => {
-      const share = total > 0 ? snapshot.summaries[service].requests / total : null;
+      const serviceSummary = snapshot.summaries[service];
+      const share = total > 0 && serviceSummary.acceptedRows > 0 ? serviceSummary.requests / total : null;
       const length = (share ?? 0) * circumference;
       const color = COLORS[index % COLORS.length];
       const isSelected = selected === service;
@@ -903,8 +905,9 @@
       renderSnapshot();
       loadState.hidden = true;
       if (focusAfterRetry) select.focus();
-    } catch {
+    } catch (error) {
       cancelIntro();
+      console.error('Service usage failed to load:', error);
       loadMessage.textContent = 'Service usage could not be loaded. Try again.';
       retry.hidden = false;
       retry.disabled = false;
