@@ -3,7 +3,6 @@
 
 [functions]
   node_bundler = "esbuild"
-  included_files = ["service-usage.json"]
 
 [[headers]]
   for = "/*"

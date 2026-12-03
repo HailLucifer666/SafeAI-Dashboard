@@ -46,7 +46,6 @@
     <div class="head-tools">
       <span class="chip" id="range-pill"></span>
       <span class="chip" id="data-through"></span>
-      <button class="chip chip-button" id="copy-brief" type="button">Copy brief</button>
     </div>
   </div>
 
@@ -82,13 +81,6 @@
     </div>
     <p class="tools-note" id="tools-note"></p>
     <p class="sr-only" id="range-status" role="status"></p>
-  </div>
-
-  <div class="brief-fallback" id="brief-fallback" hidden>
-    <label class="field" for="brief-text"><span>Brief</span>
-      <textarea id="brief-text" rows="9" readonly spellcheck="false"></textarea>
-    </label>
-    <button class="ghost-button" id="brief-close" type="button">Close</button>
   </div>
 
   <section class="kpi-grid" aria-label="Headline metrics">
@@ -193,59 +185,21 @@
     </article>
   </section>
 
-  <section class="signal-grid" aria-label="Request distribution">
-    <article class="card donut-card">
-      <div class="card-head">
-        <div>
-          <h2>Request distribution</h2>
-          <p class="sub" id="donut-subtitle">Share of requests by service</p>
-        </div>
-        <span class="badge">All services</span>
+  <section class="card donut-card" aria-labelledby="distribution-title">
+    <div class="card-head">
+      <div>
+        <h2 id="distribution-title">Request distribution</h2>
+        <p class="sub" id="donut-subtitle">Share of requests by service</p>
       </div>
+      <span class="badge">All services</span>
+    </div>
+    <div class="donut-content">
       <div class="donut-wrap">
         <svg id="donut-svg" viewBox="0 0 200 200" aria-hidden="true"></svg>
         <div class="donut-center"><b id="donut-total">—</b><span>requests</span></div>
       </div>
       <ul id="donut-legend"></ul>
-    </article>
-
-    <article class="card globe-card" aria-labelledby="globe-title">
-      <div class="card-head">
-        <div>
-          <h2 id="globe-title">Regional activity</h2>
-          <p class="sub" id="globe-subtitle">Requests by region</p>
-        </div>
-        <button class="ghost-button" id="globe-toggle" type="button" aria-pressed="false">Pause rotation</button>
-      </div>
-      <div class="globe-wrap" id="globe-wrap">
-        <canvas id="globe" aria-hidden="true"></canvas>
-      </div>
-      <p class="globe-note">Arcs group the fleet for reading; they are not a network diagram.</p>
-      <ul class="region-list" id="region-list" aria-label="Regional activity for the selected day"></ul>
-    </article>
-  </section>
-
-  <section class="card replay" id="replay" aria-labelledby="replay-title">
-    <div class="card-head">
-      <div>
-        <h2 id="replay-title">Snapshot replay</h2>
-        <p class="sub" id="replay-subtitle"></p>
-      </div>
-      <div class="replay-controls" role="group" aria-label="Replay controls">
-        <button class="ghost-button" id="replay-play" type="button" aria-pressed="false">Play</button>
-        <button class="ghost-button" id="replay-step" type="button">Step</button>
-        <button class="ghost-button" id="replay-restart" type="button">Restart</button>
-      </div>
     </div>
-    <div class="replay-track" id="replay-track" role="group" aria-label="Replay days"></div>
-    <p class="replay-date" id="replay-date" role="status"></p>
-    <ol class="replay-list" id="replay-list"></ol>
-    <p class="replay-quality" id="replay-quality" hidden></p>
-    <div class="replay-alert" id="replay-alert" hidden></div>
-    <details class="replay-history" id="replay-history">
-      <summary>Alert history (<span id="replay-count">0</span>)</summary>
-      <ul id="replay-events"></ul>
-    </details>
   </section>
 
   <section class="card reliability" id="reliability">

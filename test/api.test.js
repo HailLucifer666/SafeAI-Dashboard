@@ -5,8 +5,8 @@ import { createUsageServer, readListenTarget } from '../src/server.js';
 
 const rawRows = () => JSON.parse(readFileSync(new URL('../service-usage.json', import.meta.url), 'utf8'));
 
-async function withServer(run) {
-  const server = createUsageServer(rawRows());
+async function withServer(run, rows = rawRows()) {
+  const server = createUsageServer(rows);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   try {
@@ -51,20 +51,33 @@ test('answers 400 over HTTP for an impossible range', async () => {
   });
 });
 
+test('returns a generic 500 for malformed data and keeps serving the page', async t => {
+  t.mock.method(console, 'error', () => {});
+  await withServer(async origin => {
+    const response = await fetch(origin + '/api/usage', { signal: AbortSignal.timeout(2000) });
+    assert.equal(response.status, 500);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(await response.json(), { error: 'Usage data is unavailable.' });
+    assert.equal((await fetch(origin + '/')).status, 200);
+  }, [{ date: 'invalid', service: 'search', region: 'x' }]);
+});
+
 test('serves the page and its assets with the same security policy', async () => {
   await withServer(async origin => {
     for (const [path, type] of [
       ['/', /^text\/html/],
       ['/app.js', /^text\/javascript/],
       ['/style.css', /^text\/css/],
-      ['/world.json', /^application\/json/],
     ]) {
       const response = await fetch(`${origin}${path}`);
       assert.equal(response.status, 200, path);
       assert.match(response.headers.get('content-type'), type, path);
       assert.match(response.headers.get('content-security-policy'), /default-src 'self'/, path);
     }
-    assert.equal((await fetch(`${origin}/missing.js`)).status, 404);
+    for (const path of ['/missing.js', '/world.json', '/package.json', '/service-usage.json']) {
+      assert.equal((await fetch(origin + path)).status, 404, path);
+    }
     assert.equal((await fetch(`${origin}/api/usage`, { method: 'POST' })).status, 405);
   });
 });

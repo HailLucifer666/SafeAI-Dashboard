@@ -28,21 +28,20 @@ function usageJson(rawRows, requestUrl) {
   return buildSnapshot(rawRows, { from, to });
 }
 
+function jsonResponse(status, payload) {
+  return {
+    status,
+    headers: { 'Content-Type': jsonType, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
+    body: JSON.stringify(payload),
+  };
+}
+
 export function createUsageResponse(rawRows, requestUrl) {
   try {
-    return {
-      status: 200,
-      headers: { 'Content-Type': jsonType, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
-      body: JSON.stringify(usageJson(rawRows, requestUrl)),
-    };
+    return jsonResponse(200, usageJson(rawRows, requestUrl));
   } catch (error) {
-    // A caller who asked an impossible question gets a 400 that says which
-    // question; anything else is a real fault and must not be dressed up as one.
-    if (!(error instanceof UsageRangeError)) throw error;
-    return {
-      status: 400,
-      headers: { 'Content-Type': jsonType, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
-      body: JSON.stringify({ error: error.message }),
-    };
+    if (error instanceof UsageRangeError) return jsonResponse(400, { error: error.message });
+    console.error('Fleet Health could not serve usage data:', error);
+    return jsonResponse(500, { error: 'Usage data is unavailable.' });
   }
 }

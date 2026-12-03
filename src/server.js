@@ -7,7 +7,6 @@ const publicFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
-  ['/world.json', ['world.json', 'application/json; charset=utf-8']],
 ]);
 
 const staticHeaders = { 'Cache-Control': 'no-cache', ...SECURITY_HEADERS };
@@ -15,7 +14,7 @@ const staticHeaders = { 'Cache-Control': 'no-cache', ...SECURITY_HEADERS };
 export function createUsageServer(rawRows) {
   return createServer(async (request, response) => {
     if (request.method !== 'GET') {
-      return response.writeHead(405, { Allow: 'GET' }).end();
+      return response.writeHead(405, { Allow: 'GET', ...SECURITY_HEADERS }).end();
     }
     const path = request.url.split('?', 1)[0];
     if (path === '/api/usage') {

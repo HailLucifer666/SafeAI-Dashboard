@@ -59,9 +59,12 @@ test('refuses every range a caller cannot mean', () => {
   }
 });
 
-// A malformed source record is our fault, not the caller's. It must surface as
-// a throw the transport turns into 500 rather than a 400 blaming the request.
-test('does not disguise a bad source record as a bad request', () => {
-  assert.throws(() => respond('/api/usage', [{ date: 'not-a-date', service: 'search', region: 'x' }]),
-    /valid calendar date/);
+test('logs a source error and returns a generic response', t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const response = respond('/api/usage', [{ date: 'not-a-date', service: 'search', region: 'x' }]);
+  assert.equal(response.status, 500);
+  assert.equal(response.headers['Cache-Control'], 'no-store');
+  assert.match(response.headers['Content-Type'], /^application\/json/);
+  assert.deepEqual(response.json, { error: 'Usage data is unavailable.' });
+  assert.match(log.mock.calls[0].arguments.join(' '), /Row 1.*valid calendar date/);
 });

@@ -125,12 +125,6 @@ function browserActions(client) {
     await settle();
     const { x, y, hit } = await evaluate(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
-      if (el.matches('.donut-seg')) {
-        const offset = Number(el.getAttribute('stroke-dashoffset'));
-        const length = Number.parseFloat(el.getAttribute('stroke-dasharray'));
-        const point = el.getPointAtLength(-offset + length / 2).matrixTransform(el.getScreenCTM());
-        return { x: point.x, y: point.y, hit: document.elementFromPoint(point.x, point.y) === el };
-      }
       const box = el.getBoundingClientRect();
       return { x: box.left + box.width/2, y: box.top + box.height/2, hit: document.elementFromPoint(box.left + box.width/2, box.top + box.height/2) === el };
     })()`);
@@ -279,6 +273,18 @@ async function checkDashboard(client, actions, api) {
   })) {
     assert.equal(await count(selector), expected, selector + ' count');
   }
+  assert.equal(await count('#globe, #replay, #copy-brief, #brief-fallback'), 0,
+    'removed globe, replay, and copy-brief features stay absent');
+  assert.equal(await attr('#donut-svg', 'aria-hidden'), 'true',
+    'the donut is decorative and hidden from assistive technology');
+  assert.equal(await count('.donut-seg[tabindex], .donut-seg[role], .donut-seg[onclick]'), 0,
+    'donut segments are not interactive controls');
+  assert.equal(await attr('#donut-legend button[data-service=\"search\"]', 'aria-pressed'), 'false',
+    'the donut legend exposes selection state');
+  assert.equal(await attr('.heat-cell[data-service=\"search\"][data-date=\"2026-10-30\"]', 'aria-pressed'), null,
+    'heatmap date cells do not claim pressed toggle semantics');
+  assert.equal(await attr('.heat-label[data-service=\"search\"]', 'aria-pressed'), 'false',
+    'heatmap service labels expose selection state');
   assert.equal(await count('#snapshot'), 0, 'snapshot comes from the API');
 
   // The coverage chip opens the footer explanation the counts now live in.
@@ -336,22 +342,21 @@ async function checkDashboard(client, actions, api) {
   await checkSearch();
   await reset();
 
-  const donutSearch = '#donut-legend button[data-service="search"]';
-  await point('.donut-seg[data-service="search"]', true);
-  assert.equal(await focused(donutSearch), true, 'arc click focuses its legend button');
-  await checkSearch();
-  await reset();
-
+  const donutSearch = '#donut-legend button[data-service=\"search\"]';
   await focus(donutSearch);
+  assert.equal(await attr(donutSearch, 'aria-pressed'), 'false');
   await key('Enter', 13);
   assert.equal(await focused(donutSearch), true, 'donut focus survives rendering');
+  assert.equal(await attr(donutSearch, 'aria-pressed'), 'true', 'keyboard activation updates legend pressed state');
   await checkSearch();
   await reset();
 
   const heatSearch = '.heat-label[data-service="search"]';
   await focus(heatSearch);
+  assert.equal(await attr(heatSearch, 'aria-pressed'), 'false');
   await key('Enter', 13);
   assert.equal(await focused(heatSearch), true, 'heat label focus survives rendering');
+  assert.equal(await attr(heatSearch, 'aria-pressed'), 'true', 'keyboard activation updates heatmap service state');
   await checkSearch();
   await reset();
 
@@ -691,8 +696,7 @@ async function checkKeyboardWalk(actions) {
     if (stop === 'record-search') break;
   }
   assert.equal(visited[0], 'skip-link', 'the skip link is the first Tab stop');
-  for (const required of ['service', 'status-chip', 'copy-brief', 'range', 'finding-cta',
-    'globe-toggle', 'replay-play', 'replay-step', 'replay-restart', 'record-search']) {
+  for (const required of ['service', 'status-chip', 'range', 'finding-cta', 'record-search']) {
     assert.ok(visited.includes(required), 'Tab reaches ' + required + ' (reached: ' + visited.join(', ') + ')');
   }
   assert.ok(visited.length <= 140, 'the whole page is reachable in a bounded number of Tab presses');
@@ -703,149 +707,6 @@ async function checkKeyboardWalk(actions) {
   await until(() => evaluate('location.hash === "#main"'), 'skip link target');
   assert.equal(await evaluate('document.activeElement.id'), 'main', 'the skip link focuses the main region');
   await evaluate('document.body.removeAttribute("tabindex"); window.scrollTo({top: 0, behavior: "instant"})');
-}
-
-async function checkCopyBrief(actions) {
-  const { evaluate, read, focus, key, attr } = actions;
-  const stubbed = await evaluate(`(() => {
-    try {
-      navigator.clipboard.writeText = (text) => { window.smokeCopied = text; return Promise.resolve(); };
-      return typeof navigator.clipboard.writeText === 'function';
-    } catch (error) { return false; }
-  })()`);
-  assert.equal(stubbed, true, 'the clipboard stub took effect');
-
-  await focus('#copy-brief');
-  await key('Enter', 13);
-  const copied = await until(() => evaluate('window.smokeCopied'), 'brief copied to the clipboard');
-  for (const fragment of [
-    'Fleet Health · Oct 1-30, 2026',
-    'Scope: all services',
-    'Requests: 44,133,921',
-    'Error rate: 0.38%',
-    'Recorded spend: $16,616.27',
-    'Finding: search error rate rose from 0.84%',
-    '+1.85 points',
-    "28,661 of the fleet's 28,707",
-    'Coverage: 238 of 240 service-days',
-    'Caveats: Conflicting source records withheld for payments-api',
-    'Link: ' + base.origin,
-  ]) {
-    assert.ok(copied.includes(fragment), 'the brief carries: ' + fragment);
-  }
-  assert.equal(await read('#copy-brief'), 'Copied', 'the button confirms visually');
-  assert.match(await read('#range-status'), /copied to the clipboard/i);
-
-  // A refused clipboard must hand over selectable text, not fail silently.
-  await evaluate('navigator.clipboard.writeText = () => Promise.reject(new Error("blocked by policy"))');
-  await focus('#copy-brief');
-  await key('Enter', 13);
-  await until(async () => await evaluate('document.querySelector("#brief-fallback").hidden === false'), 'brief fallback');
-  const selected = await until(() => evaluate(`(() => {
-    const field = document.querySelector('#brief-text');
-    return field.selectionStart === 0 && field.selectionEnd === field.value.length && field.value.length > 0;
-  })()`), 'brief text selected');
-  assert.equal(selected, true, 'the fallback text is selected for copying');
-  assert.equal(await evaluate('document.activeElement.id'), 'brief-text', 'the fallback takes focus');
-  assert.ok((await evaluate('document.querySelector("#brief-text").value')).includes('Fleet Health'), 'the fallback carries the same brief');
-  assert.match(await read('#range-status'), /clipboard is unavailable/i);
-
-  await focus('#brief-close');
-  await key('Enter', 13);
-  assert.equal(await evaluate('document.querySelector("#brief-fallback").hidden'), true, 'close hides the fallback');
-  assert.equal(await evaluate('document.activeElement.id'), 'copy-brief', 'close returns focus to the button');
-}
-
-async function checkReplayAndGlobe(client, actions) {
-  const { evaluate, read, count, focus, focused, key, attr } = actions;
-
-  // ---- globe ----
-  await evaluate('document.querySelector("#globe-wrap").scrollIntoView({block: "center", behavior: "instant"})');
-  await until(async () => await actions.evaluate('document.querySelector("#globe").width > 0'), 'globe canvas sized');
-  assert.equal(await attr('#globe', 'aria-hidden'), 'true', 'the canvas is decorative; the list carries the numbers');
-  assert.equal(await count('#region-list .region-row'), 4);
-  const singapore = '#region-list .region-row:nth-child(2)';
-  assert.match(await read(singapore + ' .rl-name'), /Singapore/);
-  assert.match(await read(singapore + ' .rl-rate'), /3\.59%/, 'Oct 30 is the highest regional rate');
-  assert.equal(await evaluate(`document.querySelector('${singapore}').classList.contains('hot')`), true);
-  assert.equal(await attr(singapore, 'aria-label') === '', false, 'each region row is named for assistive tech');
-  assert.equal(await evaluate(`document.querySelector('#globe').toDataURL().length > 4000`), true, 'the map actually drew');
-
-  assert.equal(await attr('#globe-toggle', 'aria-pressed'), 'false');
-  await focus('#globe-toggle');
-  await key('Enter', 13);
-  assert.equal(await attr('#globe-toggle', 'aria-pressed'), 'true');
-  assert.equal(await read('#globe-toggle'), 'Resume rotation');
-  await key('Enter', 13);
-  assert.equal(await read('#globe-toggle'), 'Pause rotation');
-
-  // ---- replay defaults ----
-  await evaluate('document.querySelector("#replay").scrollIntoView({block: "center", behavior: "instant"})');
-  assert.equal(await count('#replay-track .replay-day'), 7, 'the replay covers seven days');
-  const currentDay = () => evaluate('document.querySelector(".replay-day[aria-current=\\"true\\"]").textContent.trim()');
-  assert.equal(await currentDay(), 'Oct 30', 'the replay opens on the latest day');
-  assert.match(await read('#replay-date'), /Oct 30, 2026 · 1,693,167 requests · highest 3\.59% in search ap-southeast-1/);
-  assert.equal(await count('#replay-list .replay-row'), 8, 'every service-region row for the day is listed');
-  assert.match(await read('#replay-list .replay-row:first-child .rl-service'), /^search$/);
-  assert.match(await read('#replay-list .replay-row:first-child .rl-rate'), /3\.59%/);
-  assert.equal(await evaluate('document.querySelector("#replay-list .replay-row:first-child").classList.contains("hot")'), true);
-  assert.equal(await read('#replay-count'), '5', 'all five qualifying events are kept');
-  assert.equal(await count('#replay-events li'), 5);
-  assert.match(await read('#replay-alert'), /Highest service-region rate this day: search in ap-southeast-1 at 3\.59%/);
-  assert.match(await read('#replay-alert'), /9,911 of 276,439/);
-
-  // ---- step through, dismiss, and return ----
-  await focus('#replay-restart');
-  await key('Enter', 13);
-  await focus('#replay-play');
-  await key('Enter', 13);
-  assert.equal(await read('#replay-play'), 'Play', 'restart begins playing and the same button pauses');
-  assert.equal(await currentDay(), 'Oct 24');
-  assert.equal(await evaluate('document.querySelector("#replay-alert").hidden'), true, 'no alert before Oct 26');
-  assert.match(await read('#replay-date'), /no service-region at or above 2%/);
-
-  await focus('#replay-step');
-  await key('Enter', 13);
-  await key('Enter', 13);
-  assert.equal(await currentDay(), 'Oct 26');
-  assert.match(await read('#replay-alert'), /2\.28%/);
-
-  await focus('#replay-alert button:last-of-type');
-  await key('Enter', 13);
-  assert.equal(await evaluate('document.querySelector("#replay-alert").hidden'), true, 'dismiss hides the alert');
-  await focus('#replay-step');
-  await key('Enter', 13);
-  await focus('.replay-day[data-index="2"]');
-  await key('Enter', 13);
-  assert.equal(await currentDay(), 'Oct 26');
-  assert.equal(await evaluate('document.querySelector("#replay-alert").hidden'), true, 'dismissal survives returning to the day');
-
-  // ---- evidence link lands on exactly one record ----
-  await focus('.replay-day[data-index="6"]');
-  await key('Enter', 13);
-  await focus('#replay-alert button:first-of-type');
-  await key('Enter', 13);
-  assert.equal(await evaluate('document.querySelector("#record-search").value'), 'search ap-southeast-1 2026-10-30');
-  assert.equal(await count('#daily-rows tr'), 1, 'the evidence link isolates the record');
-  assert.equal(await focused('#records-title'), true, 'the records heading takes focus');
-  assert.equal(await evaluate('new URLSearchParams(location.search).get("q")'), 'search ap-southeast-1 2026-10-30', 'the evidence query is in the URL');
-
-  // ---- playback advances one day per six seconds ----
-  await evaluate('document.querySelector("#replay").scrollIntoView({block: "center", behavior: "instant"})');
-  await focus('.replay-day[data-index="0"]');
-  await key('Enter', 13);
-  await focus('#replay-play');
-  await key('Enter', 13);
-  await until(async () => await currentDay() === 'Oct 25', 'playback to advance one day');
-  await focus('#replay-play');
-  await key('Enter', 13);
-  assert.equal(await read('#replay-play'), 'Play', 'pause stops the timer');
-
-  // Leave the page in its default state for the range checks.
-  await evaluate('(() => { const input = document.querySelector("#record-search"); input.value = ""; input.dispatchEvent(new Event("input")); })()');
-  await evaluate('(() => { const select = document.querySelector("#service"); select.value = "all"; select.dispatchEvent(new Event("change")); })()');
-  await waitText(actions, '#stat-requests', '44,133,921');
-  await evaluate('window.scrollTo({top: 0, behavior: "instant"})');
 }
 
 async function checkAccessibility(client) {
@@ -878,17 +739,6 @@ async function checkAccessibility(client) {
   assert.ok(find('group', 'Daily error rate heatmap'), 'the heatmap is a labelled group');
   assert.ok(find('button', /^search Oct 30, 2026: .*error rate$/), 'a heat cell is labelled with service, date and rate');
   assert.ok(find('button', /^search\s*\d+\.\d%/), 'a donut legend button is named with its share');
-  assert.ok(find('list', 'Regional activity for the selected day'), 'the region list is a labelled list');
-
-  const regions = exposed.filter((node) => node.role === 'listitem'
-    && /^(Mumbai|Singapore|Ireland|N\. Virginia) \(/.test(node.name));
-  assert.equal(regions.length, 4, 'each region row is named with its city, region and numbers');
-  assert.equal(find('button', 'Pause rotation')?.focusable, true, 'the rotation control is named');
-
-  assert.ok(find('group', 'Replay controls'), 'replay controls are a labelled group');
-  for (const label of ['Play', 'Step', 'Restart']) {
-    assert.equal(find('button', label)?.focusable, true, label + ' control is named and focusable');
-  }
   // Column headers are styled `text-transform: uppercase`, and Chrome computes
   // the accessible name from rendered text, so the names really are uppercase.
   const headers = exposed.filter((node) => node.role === 'columnheader').map((node) => node.name);
@@ -948,9 +798,8 @@ async function main() {
 
     await checkAccessibility(client);
     await checkKeyboardWalk(actions);
-    await checkCopyBrief(actions);
-    await checkReplayAndGlobe(client, actions);
-    assert.equal(apiFetches, 1, 'replay, globe, evidence links and hash navigation never refetch the snapshot: ' + apiUrls.join(' | '));
+    assert.equal(await actions.evaluate('location.hash === \"#main\"'), true, 'skip-link hash navigation updates the URL');
+    assert.equal(apiFetches, 1, 'the direct URL and hash navigation do not refetch the snapshot: ' + apiUrls.join(' | '));
 
     await checkRanges(client, actions);
     assert.equal(apiFetches, 9, 'eight range requests on top of the initial load');
@@ -1001,8 +850,7 @@ async function main() {
     const { buildSnapshot } = await import('../src/data.js');
     await checkFailureAndFixtures(client, actions, buildSnapshot, errors, diagnostics);
     console.log('Service health browser smoke passed: exact first paint, finding banner and CTA, coverage details, '
-      + 'date ranges, inclusive custom range, range retry, shared URL state, records search, copy brief, '
-      + 'snapshot replay with alerts and evidence links, regional globe, accessibility tree, keyboard walkthrough, '
+      + 'date ranges, inclusive custom range, range retry, shared URL state, records search, accessibility tree, keyboard walkthrough, '
       + 'pointer and keyboard filters, responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
   } finally {
     session?.client.close();
