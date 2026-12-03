@@ -168,6 +168,19 @@ input:disabled, select:disabled { opacity: .5; cursor: progress; }
 .tools-note { color: #ff9494; font-size: 11px; text-align: right; }
 .tools-note:empty { display: none; }
 
+.brief-fallback {
+  display: flex; align-items: flex-end; gap: 10px;
+  margin-bottom: 13px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+}
+.brief-fallback .field { flex: 1; min-width: 0; }
+.brief-fallback textarea {
+  width: 100%; min-height: 150px; resize: vertical; padding: 10px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: #111116; color: var(--ink); font: 10.5px/1.55 var(--mono);
+}
+
 /* ---------- finding ---------- */
 .finding {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
@@ -639,13 +652,15 @@ tbody tr:hover td { background: rgba(139, 92, 246, .05); }
 }
 
 /* ---------- first load ---------- */
-#dashboard.is-intro .cct-cell.on {
+/* One animation per chart. Animating 360 trend cells and 232 heat cells
+   individually cost a composite pass each for no visible gain; a transform on
+   the container reads the same and leaves the cells untouched. */
+#dashboard.is-intro .cct-cols {
   transform-origin: bottom;
-  animation: trend-fill .42s var(--spring) both;
-  animation-delay: calc(min(var(--c) * 9ms, 260ms) + var(--r) * 15ms);
+  animation: trend-fill .62s var(--spring) both;
 }
 @keyframes trend-fill {
-  from { transform: scaleY(.15) rotateX(80deg); opacity: 0; }
+  from { transform: scaleY(.4) translateY(6px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
 #dashboard.is-intro :is(#bar-prev, #bar-cur) {
@@ -677,12 +692,12 @@ tbody tr:hover td { background: rgba(139, 92, 246, .05); }
   from { stroke-dasharray: 0 var(--arc-full); }
   to { stroke-dasharray: var(--arc-fill) var(--arc-gap); }
 }
-#dashboard.is-intro .heat-cell:not(.none) {
-  animation: heat-reveal .32s ease-out both;
-  animation-delay: min(calc(var(--day-index, 0) * 15ms), 480ms);
+#dashboard.is-intro .heat-grid {
+  animation: heat-reveal .55s ease-out both;
 }
 @keyframes heat-reveal {
-  from { background-color: #1a1a22; }
+  from { transform: translateY(6px); opacity: 0; }
+  to { transform: none; opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

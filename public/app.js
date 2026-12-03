@@ -367,7 +367,7 @@
         const classes = 'cct-cell'
           + (row < level ? ' on' : '')
           + (row === level - 1 && level < 12 ? ' cap' : '');
-        return `<span class="${classes}" style="--c:${column};--r:${row}"></span>`;
+        return `<span class="${classes}"></span>`;
       }).join('');
       return `<div class="cct-col${column === activeCol ? ' act' : ''}${missing ? ' missing' : ''}" data-col="${column}">${cells}</div>`;
     }).join('');
@@ -791,7 +791,6 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = `heat-cell ${rate === null ? 'none' : heatLevel(rate)}`;
-        button.style.setProperty('--day-index', dateIndex);
         button.classList.toggle('dim', dim);
         button.dataset.service = service;
         button.dataset.date = date;
@@ -854,11 +853,15 @@
 
   /* ---------------- footer ---------------- */
 
-  function renderFooter(summary) {
+  function qualityNotes() {
     const relevant = (entry) => selected === 'all' || entry.service === selected;
     const conflicts = snapshot.quality.conflicts.filter(relevant).map((entry) => `Conflicting source records withheld for ${entry.service} on ${dateLong.format(dateFrom(entry.date))} (${entry.region}).`);
     const gaps = snapshot.quality.sourceGaps.filter(relevant).map((entry) => `No source record for ${entry.service} on ${dateLong.format(dateFrom(entry.date))}.`);
-    const notes = [...conflicts, ...gaps];
+    return [...conflicts, ...gaps];
+  }
+
+  function renderFooter(summary) {
+    const notes = qualityNotes();
     const list = byId('quality-notes');
     list.replaceChildren(...notes.map((note) => {
       const item = document.createElement('li');
@@ -866,6 +869,44 @@
       return item;
     }));
     byId('coverage-note').textContent = `${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days observed · ${summary.costRows} of ${summary.acceptedRows} accepted rows carry usable cost.`;
+  }
+
+  /* ---------------- copy brief ---------------- */
+
+  // Plain text on purpose: it has to survive a paste into a chat, a ticket or a
+  // mail client, and it has to carry the link that restores this exact view.
+  function briefText() {
+    const summary = summaryFor(selected);
+    const lines = [
+      `Fleet Health · ${rangeLabel(snapshot.range)}`,
+      `Scope: ${selected === 'all' ? 'all services' : serviceLabel(selected)}`,
+      `Requests: ${nf.format(summary.requests)} · Error rate: ${summary.errorRate === null ? 'unavailable' : pct.format(summary.errorRate)} · Recorded spend: ${summary.recordedSpendCents === null ? 'unavailable' : money.format(summary.recordedSpendCents / 100)}`,
+    ];
+    const investigation = summary.investigation;
+    if (investigation) {
+      const previous = rangeText(dateShort, dateFrom(investigation.previous.from), dateFrom(investigation.previous.to));
+      const current = rangeText(dateShort, dateFrom(investigation.current.from), dateFrom(investigation.current.to));
+      lines.push(`Finding: ${investigation.service} error rate rose from ${pct.format(investigation.previous.errorRate)} (${previous}) to ${pct.format(investigation.current.errorRate)} (${current}), +${(investigation.difference * 100).toFixed(2)} points.`);
+      const attribution = attributionSentence(investigation.service);
+      if (attribution) lines.push(`Attribution: ${attribution}`);
+    } else {
+      lines.push('Finding: no service in this scope crossed the 0.50-point threshold across two complete weeks.');
+    }
+    lines.push(`Coverage: ${summary.observedServiceDays} of ${summary.expectedServiceDays} service-days · ${summary.costRows} of ${summary.acceptedRows} accepted rows carry usable cost.`);
+    const caveats = qualityNotes();
+    if (caveats.length) lines.push(`Caveats: ${caveats.join(' ')}`);
+    lines.push(`Link: ${location.href}`);
+    return lines.join('\n');
+  }
+
+  function showBriefFallback(text) {
+    const panel = byId('brief-fallback');
+    panel.hidden = false;
+    const field = byId('brief-text');
+    field.value = text;
+    field.focus();
+    field.select();
+    announce('The clipboard is unavailable. The brief is shown above the dashboard and selected, ready to copy.');
   }
 
   /* ---------------- regional activity ---------------- */
@@ -1679,8 +1720,50 @@
     }
   }
 
+  byId('copy-brief').addEventListener('click', async () => {
+    const button = byId('copy-brief');
+    const text = briefText();
+    try {
+      // Read at click time so the page degrades honestly when the API is
+      // missing or refuses, rather than throwing at load.
+      const clipboard = navigator.clipboard;
+      if (!clipboard || typeof clipboard.writeText !== 'function') throw new Error('Clipboard API is unavailable');
+      await clipboard.writeText(text);
+      byId('brief-fallback').hidden = true;
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy brief'; }, 2200);
+      announce(`The brief for ${rangeLabel(snapshot.range)} was copied to the clipboard.`);
+    } catch (error) {
+      console.warn('Copy brief fell back to the visible brief:', error);
+      showBriefFallback(text);
+    }
+  });
+  byId('brief-close').addEventListener('click', () => {
+    byId('brief-fallback').hidden = true;
+    byId('copy-brief').focus();
+  });
+
+  // A hash change fires popstate too. Re-applying the URL's service and search
+  // is right; refetching the snapshot for a jump to #trend is not.
+  function applyUrlState(url) {
+    const service = snapshot.services.includes(url.service) ? url.service : 'all';
+    if (service === selected && url.q === query) return;
+    cancelIntro();
+    selected = service;
+    query = url.q;
+    select.value = service;
+    recordSearch.value = query;
+    renderAll();
+    syncUrl(false);
+  }
+
   window.addEventListener('popstate', () => {
     const url = readUrl();
+    const wanted = url.params ?? { from: bounds.from, to: bounds.to };
+    if (snapshot && snapshot.range.from === wanted.from && snapshot.range.to === wanted.to) {
+      applyUrlState(url);
+      return;
+    }
     pendingState = { service: url.service, q: url.q };
     loadSnapshot({ params: url.params, keepVisible: Boolean(snapshot) });
   });

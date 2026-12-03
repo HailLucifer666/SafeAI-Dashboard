@@ -10,6 +10,7 @@ const apiBase = new URL('/api/usage', base).href;
 const cache = path.join(__dirname, '..', '.cache');
 // Every /api/usage request the page makes, counted for locality assertions.
 let apiFetches = 0;
+const apiUrls = [];
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function until(read, label) {
@@ -165,8 +166,8 @@ async function waitText(actions, selector, expected) {
 }
 
 const introTargets = [
-  '.cct-cell.on', '#bar-prev', '#bar-cur', '.gauge-tick.filled',
-  '#compare-svg', '.donut-seg', '.heat-cell:not(.none)',
+  '.cct-cols', '#bar-prev', '#bar-cur', '.gauge-tick.filled',
+  '#compare-svg', '.donut-seg', '.heat-grid',
 ];
 const headlineIds = ['#stat-requests', '#stat-rate', '#stat-spend', '#gauge-value', '#donut-total'];
 const fleetHeadlines = ['44,133,921', '0.38%', '$16,616.27', '99.2%', '44.1M'];
@@ -191,6 +192,10 @@ function watchIntro(targets, headlines) {
         return duration > 1 && properties.some((property) => frames[0][property] !== frames.at(-1)[property]);
       }))),
       missingCellsAnimate: [...document.querySelectorAll('.heat-cell.none')].some((cell) => cell.getAnimations().length),
+      // The intro animates one element per chart, not every cell. Anything
+      // near a thousand here means the per-cell fills came back.
+      animatedCount: document.getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming?.().duration > 1).length,
     };
   });
   observer.observe(document, { subtree: true, childList: true, attributes: true });
@@ -205,6 +210,10 @@ async function checkIntro(actions, label) {
     assert.equal(active, true, introTargets[index] + ' has an active fill animation');
   }
   assert.equal(intro.missingCellsAnimate, false, 'unavailable heatmap cells stay steady');
+  // 592 individual cell animations were replaced by one per chart (30 trend
+  // columns, 8 donut arcs, 23 gauge ticks, 2 bars, 1 spark, 1 heat grid).
+  assert.ok(intro.animatedCount > 5 && intro.animatedCount <= 72,
+    'the intro animates charts, not every cell (' + intro.animatedCount + ' animations)');
   return intro;
 }
 
@@ -656,6 +665,97 @@ async function checkFailureAndFixtures(client, actions, buildSnapshot, errors, d
   assert.deepEqual(errors, [], 'no uncaught browser exceptions or console errors');
 }
 
+// A scripted keyboard walk: every stop from the top of the document is
+// recorded so the recorded walkthrough in the README is something that ran.
+async function checkKeyboardWalk(actions) {
+  const { evaluate, key } = actions;
+  // Blur alone leaves the sequential-focus starting point where the previous
+  // element was. Focusing the body explicitly restarts the walk at the top.
+  await evaluate('document.body.tabIndex = -1; document.body.focus(); window.scrollTo({top: 0, behavior: "instant"});');
+  const describe = `(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return 'body';
+    if (el.classList.contains('skip-link')) return 'skip-link';
+    if (el.id) return el.id;
+    if (el.dataset.service) return 'donut:' + el.dataset.service;
+    if (el.matches('.heat-cell')) return 'heat-cell';
+    if (el.classList.contains('navpill')) return 'nav:' + el.textContent.trim();
+    if (el.classList.contains('kpi-arrow')) return 'kpi-arrow';
+    return el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ')[0] : '');
+  })()`;
+  const visited = [];
+  for (let press = 0; press < 140; press += 1) {
+    await key('Tab', 9);
+    const stop = await evaluate(describe);
+    visited.push(stop);
+    if (stop === 'record-search') break;
+  }
+  assert.equal(visited[0], 'skip-link', 'the skip link is the first Tab stop');
+  for (const required of ['service', 'status-chip', 'copy-brief', 'range', 'finding-cta',
+    'globe-toggle', 'replay-play', 'replay-step', 'replay-restart', 'record-search']) {
+    assert.ok(visited.includes(required), 'Tab reaches ' + required + ' (reached: ' + visited.join(', ') + ')');
+  }
+  assert.ok(visited.length <= 140, 'the whole page is reachable in a bounded number of Tab presses');
+
+  // Activating the skip link must move focus into the content, not just scroll.
+  await evaluate('document.activeElement.blur(); document.querySelector(".skip-link").focus()');
+  await key('Enter', 13);
+  await until(() => evaluate('location.hash === "#main"'), 'skip link target');
+  assert.equal(await evaluate('document.activeElement.id'), 'main', 'the skip link focuses the main region');
+  await evaluate('document.body.removeAttribute("tabindex"); window.scrollTo({top: 0, behavior: "instant"})');
+}
+
+async function checkCopyBrief(actions) {
+  const { evaluate, read, focus, key, attr } = actions;
+  const stubbed = await evaluate(`(() => {
+    try {
+      navigator.clipboard.writeText = (text) => { window.smokeCopied = text; return Promise.resolve(); };
+      return typeof navigator.clipboard.writeText === 'function';
+    } catch (error) { return false; }
+  })()`);
+  assert.equal(stubbed, true, 'the clipboard stub took effect');
+
+  await focus('#copy-brief');
+  await key('Enter', 13);
+  const copied = await until(() => evaluate('window.smokeCopied'), 'brief copied to the clipboard');
+  for (const fragment of [
+    'Fleet Health · Oct 1-30, 2026',
+    'Scope: all services',
+    'Requests: 44,133,921',
+    'Error rate: 0.38%',
+    'Recorded spend: $16,616.27',
+    'Finding: search error rate rose from 0.84%',
+    '+1.85 points',
+    "28,661 of the fleet's 28,707",
+    'Coverage: 238 of 240 service-days',
+    'Caveats: Conflicting source records withheld for payments-api',
+    'Link: http://127.0.0.1:3000',
+  ]) {
+    assert.ok(copied.includes(fragment), 'the brief carries: ' + fragment);
+  }
+  assert.equal(await read('#copy-brief'), 'Copied', 'the button confirms visually');
+  assert.match(await read('#range-status'), /copied to the clipboard/i);
+
+  // A refused clipboard must hand over selectable text, not fail silently.
+  await evaluate('navigator.clipboard.writeText = () => Promise.reject(new Error("blocked by policy"))');
+  await focus('#copy-brief');
+  await key('Enter', 13);
+  await until(async () => await evaluate('document.querySelector("#brief-fallback").hidden === false'), 'brief fallback');
+  const selected = await until(() => evaluate(`(() => {
+    const field = document.querySelector('#brief-text');
+    return field.selectionStart === 0 && field.selectionEnd === field.value.length && field.value.length > 0;
+  })()`), 'brief text selected');
+  assert.equal(selected, true, 'the fallback text is selected for copying');
+  assert.equal(await evaluate('document.activeElement.id'), 'brief-text', 'the fallback takes focus');
+  assert.ok((await evaluate('document.querySelector("#brief-text").value')).includes('Fleet Health'), 'the fallback carries the same brief');
+  assert.match(await read('#range-status'), /clipboard is unavailable/i);
+
+  await focus('#brief-close');
+  await key('Enter', 13);
+  assert.equal(await evaluate('document.querySelector("#brief-fallback").hidden'), true, 'close hides the fallback');
+  assert.equal(await evaluate('document.activeElement.id'), 'copy-brief', 'close returns focus to the button');
+}
+
 async function checkReplayAndGlobe(client, actions) {
   const { evaluate, read, count, focus, focused, key, attr } = actions;
 
@@ -828,7 +928,7 @@ async function main() {
       errors.push(message);
     });
     client.on('Network.requestWillBeSent', ({ request }) => {
-      if (request.url.startsWith(apiBase)) apiFetches++;
+      if (request.url.startsWith(apiBase)) { apiFetches++; apiUrls.push(request.url); }
     });
 
     for (const domain of ['Page', 'Runtime', 'Network']) await client.call(domain + '.enable');
@@ -847,8 +947,10 @@ async function main() {
     assert.equal(apiFetches, 1, 'the initial load fetches once and the service filter stays local');
 
     await checkAccessibility(client);
+    await checkKeyboardWalk(actions);
+    await checkCopyBrief(actions);
     await checkReplayAndGlobe(client, actions);
-    assert.equal(apiFetches, 1, 'replay, globe and evidence links never refetch the snapshot');
+    assert.equal(apiFetches, 1, 'replay, globe, evidence links and hash navigation never refetch the snapshot: ' + apiUrls.join(' | '));
 
     await checkRanges(client, actions);
     assert.equal(apiFetches, 9, 'eight range requests on top of the initial load');
@@ -899,8 +1001,9 @@ async function main() {
     const { buildSnapshot } = await import('../src/data.js');
     await checkFailureAndFixtures(client, actions, buildSnapshot, errors, diagnostics);
     console.log('Service health browser smoke passed: exact first paint, finding banner and CTA, coverage details, '
-      + 'date ranges, inclusive custom range, range retry, shared URL state, records search, keyboard and pointer filters, '
-      + 'responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
+      + 'date ranges, inclusive custom range, range retry, shared URL state, records search, copy brief, '
+      + 'snapshot replay with alerts and evidence links, regional globe, accessibility tree, keyboard walkthrough, '
+      + 'pointer and keyboard filters, responsive layout, reduced motion, retry, empty, one-day and alternate-week data.');
   } finally {
     session?.client.close();
     if (session) await session.close();

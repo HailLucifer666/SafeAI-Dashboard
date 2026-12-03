@@ -46,6 +46,7 @@
     <div class="head-tools">
       <span class="chip" id="range-pill"></span>
       <span class="chip" id="data-through"></span>
+      <button class="chip chip-button" id="copy-brief" type="button">Copy brief</button>
     </div>
   </div>
 
@@ -81,6 +82,13 @@
     </div>
     <p class="tools-note" id="tools-note"></p>
     <p class="sr-only" id="range-status" role="status"></p>
+  </div>
+
+  <div class="brief-fallback" id="brief-fallback" hidden>
+    <label class="field" for="brief-text"><span>Brief</span>
+      <textarea id="brief-text" rows="9" readonly spellcheck="false"></textarea>
+    </label>
+    <button class="ghost-button" id="brief-close" type="button">Close</button>
   </div>
 
   <section class="kpi-grid" aria-label="Headline metrics">
