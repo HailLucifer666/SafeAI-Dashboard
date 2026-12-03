@@ -2,6 +2,9 @@
 
 [![CI](https://github.com/HailLucifer666/SafeAI-Dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/HailLucifer666/SafeAI-Dashboard/actions/workflows/ci.yml)
 
+- **Live dashboard:** [safeai-dashboard.netlify.app](https://safeai-dashboard.netlify.app)
+- **API:** [Usage data](https://safeai-dashboard.netlify.app/api/usage)
+
 Fleet Health turns the October 2026 service usage snapshot into an operational decision about which service to investigate first. Its error rate rose from 0.84% (October 17–23) to 2.70% (October 24–30), an increase of 1.85 percentage points. Search accounts for 28,661 of the fleet's 28,707 net new errors (99.8%). The finding links to the matching service trend; daily records provide the evidence below.
 
 ![Fleet Health dashboard](screenshot.png)

@@ -13,8 +13,8 @@ let apiFetches = 0;
 const apiUrls = [];
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function until(read, label) {
-  const deadline = Date.now() + 8000;
+async function until(read, label, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = await read();
     if (value) return value;
@@ -79,7 +79,7 @@ async function launch(profile) {
           if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error;
           return '';
         })).split(/\r?\n/)[0];
-    }, 'Chromium DevTools port');
+    }, 'Chromium DevTools port', 30000);
     const endpoint = 'http://127.0.0.1:' + port;
     const page = await until(async () => {
       try {
