@@ -16,7 +16,7 @@ const jsonType = 'application/json; charset=utf-8';
 
 // One request handler for the Node server and the Netlify Function, so the two
 // deployments cannot answer the same URL differently.
-export function usageJson(rawRows, requestUrl) {
+function usageJson(rawRows, requestUrl) {
   const { searchParams } = new URL(requestUrl, 'http://localhost');
   for (const name of ['from', 'to']) {
     if (searchParams.getAll(name).length > 1) {

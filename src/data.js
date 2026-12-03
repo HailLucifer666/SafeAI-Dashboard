@@ -11,7 +11,7 @@ export class UsageRangeError extends Error {
   }
 }
 
-export function isCalendarDate(date) {
+function isCalendarDate(date) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const timestamp = Date.parse(date);
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date;

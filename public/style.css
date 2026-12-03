@@ -646,7 +646,6 @@ tbody tr:hover td { background: rgba(139, 92, 246, .05); }
   .heat-scroll, .table-scroll { margin-inline: -2px; }
 }
 @media (max-width: 430px) {
-  .band-meta { font-size: 9px; }
   .navpills { width: 100%; overflow-x: auto; }
   .navpill { flex: none; }
 }

@@ -1330,8 +1330,7 @@
 
   /* ---------------- orchestration ---------------- */
 
-  function renderAll(playIntro = false) {
-    void playIntro;
+  function renderAll() {
     const summary = summaryFor(selected);
     renderKpis(summary, rowsFor(selected));
     metrics = buildMetrics(selected);
