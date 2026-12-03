@@ -729,7 +729,7 @@ async function checkCopyBrief(actions) {
     "28,661 of the fleet's 28,707",
     'Coverage: 238 of 240 service-days',
     'Caveats: Conflicting source records withheld for payments-api',
-    'Link: http://127.0.0.1:3000',
+    'Link: ' + base.origin,
   ]) {
     assert.ok(copied.includes(fragment), 'the brief carries: ' + fragment);
   }
