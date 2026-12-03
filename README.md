@@ -1,63 +1,43 @@
 # Fleet Health
 
-A service health dashboard for the October 2026 usage snapshot. It opens on the fleet and narrows to one service.
+[![CI](https://github.com/HailLucifer666/SafeAI-Dashboard/actions/workflows/ci.yml/badge.svg)](https://github.com/HailLucifer666/SafeAI-Dashboard/actions/workflows/ci.yml)
 
-![Fleet Health dashboard](screenshot.jpg)
+Fleet Health turns the October 2026 service usage snapshot into an operational decision about which service to investigate first. Its error rate rose from 0.84% (October 17–23) to 2.70% (October 24–30), an increase of 1.85 percentage points. Search accounts for 28,661 of the fleet's 28,707 net new errors (99.8%). The finding links to the matching service trend; daily records provide the evidence below.
 
-## The one decision
+![Fleet Health dashboard](screenshot.png)
 
-The page answers one question in under a minute: where is the fleet getting worse? The finding card names the service, the size and direction of the change, and links to that service's records. The rest of the page supports the answer: fleet totals, a daily trend, the week-over-week comparison, the request distribution, data quality, the heatmap, and the raw records.
+## Run and check
 
-## Run
-
-Use Node.js 24 or later. The app uses the Node standard library and plain HTML, CSS, and JavaScript, with no dependencies to install.
+Use Node.js 24 or later. Start the API and dashboard with one command.
 
 ```sh
 npm start
 ```
 
-Open [Fleet Health](http://127.0.0.1:3000). In PowerShell, use `npm.cmd start` and `npm.cmd test` if another launcher intercepts `npm`.
+Open <http://127.0.0.1:3000>. Run `npm test` for the data and API checks. CI also runs the browser smoke test. To run it locally, keep the server running and pass a Chromium executable to `node scripts/browser-smoke.cjs "<absolute-path>"`.
 
-## What the page shows
+## Reviewer walkthrough
 
-- Use `Filter by service` to update requests, errors, error rate, recorded spend, and the daily records. Select `All services` to reset. The coverage gauge and the data quality card stay fleet-wide; the topbar status and footer notes follow the selection.
-- Switch the daily trend among requests, error rate, p95 latency, and spend. The latency trend is the median of the reported p95 values for each day.
-- The request distribution and error-rate heatmap show where traffic and errors concentrate. The heatmap covers all services; each cell divides total errors by total requests across that service's regions for the day. A day with no traffic has an unavailable rate.
-- Follow the finding from the fleet view to the service. The card applies a 0.5 percentage-point threshold across two complete weeks. Search is the largest increase in this snapshot: 0.84% for October 17 to 23 to 2.70% for October 24 to 30, 1.85 points before rounding.
-- Weekly changes need two consecutive seven-day windows with data on all 14 days and traffic in both. The spend change is unavailable when either window has no usable cost.
-- Scope: the core dashboard, service filter, finding, and data tests are built. Date range and free-text search are not.
+1. Read the finding, then use its button to select search and inspect the error-rate trend and week-over-week comparison.
+2. Check the fleet totals, service coverage, and daily records. The coverage count reflects missing or withheld service-days rather than treating them as zero traffic.
+3. **Date range (stretch):** Choose the full snapshot, the last 14 or 7 days, or a custom inclusive range. A seven-day view withholds the two-week comparison because it has no prior week in scope.
+4. **Record search (stretch):** Search by service, region, or date. For example, `search ap-southeast-1 2026-10-30` isolates one record. Range, service, and search selections are stored in the URL so a reviewer can reload or share the same view.
 
-| Selection | Service-days | Requests | Errors | Error rate | Recorded spend | Rows with usable cost |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All services | 238/240 | 44,133,921 | 167,073 | 0.38% | $16,616.27 | 237/238 |
-| search | 30/30 | 6,930,654 | 79,002 | 1.14% | $3,314.21 | 29/30 |
+## Fixture and data quality
 
-The page loads dates, services, and cleaned rows from `GET /api/usage`, then filters them in the browser. Refresh replays the dashboard for the same snapshot. With reduced motion enabled, the final values appear immediately. A failed request shows Try again; a valid empty response shows an empty state.
+| Scope | Service-days | Requests | Errors | Error rate | Recorded spend |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| October 1–30, fleet | 238/240 | 44,133,921 | 167,073 | 0.38% | $16,616.27 |
+| October 1–30, search | 30/30 | 6,930,654 | 79,002 | 1.14% | $3,314.21 |
+| October 17–30, fleet | 110/112 | 20,249,195 | 96,603 | 0.48% | $7,654.44 |
+| October 24–30, fleet | 56/56 | 10,454,127 | 62,655 | 0.60% | $3,974.71 |
 
-## What I verified
+An identical October 12 payments row is counted once. Two conflicting October 19 payments rows are withheld, and the missing October 19 web-gateway row remains a separate source gap. A negative October 9 search cost is excluded from recorded spend. Missing p95 values display as unavailable. These caveats appear in the dashboard.
 
-- The Node suite covers exact duplicates, normalized conflicts, missing values, unequal request volumes, zero-request rates, the weekly investigation, and the supplied totals.
-- The browser regression covers the intro, refresh, cancellation, exact totals, keyboard and pointer filters, the 390-pixel layout, reduced motion, retry, empty, one-day, and alternate-week data.
-- The fleet and search totals in the table come from the same cleaned snapshot the page receives.
+## API
 
-## Data handling
+`GET /api/usage` returns the full snapshot. `GET /api/usage?from=YYYY-MM-DD&to=YYYY-MM-DD` returns an inclusive range. Both return `range`, full-data `bounds`, `services`, cleaned `rows`, `summaries`, and `quality` caveats. Invalid, repeated, incomplete, reversed, or out-of-bounds dates receive a `400` JSON error. The local server and Netlify Function call the same response builder in `src/handler.js`.
 
-An identical October 12 payments record is counted once. The conflicting October 19 payments records were withheld, and the missing October 19 web-gateway record is a separate source gap. The negative October 9 search cost is excluded from spend. Two missing p95 values appear as unavailable.
+## Upstream improvement
 
-## One thing I'd change
-
-Validate service identifiers and unique date, service, and region keys when usage is exported. An owner could then resolve an ambiguous record while its source is still available.
-
-## Checks
-
-```sh
-npm test
-```
-
-With the app running and a local Chromium executable available, run the browser regression in a second terminal. Quote the executable path if it contains spaces. The URL argument is optional and defaults to `http://127.0.0.1:3000`.
-
-```sh
-node scripts/browser-smoke.cjs "<absolute-chromium-executable>"
-```
-
-The browser suite writes screenshot evidence under `.cache/`.
+Validate service identifiers and unique date, service, and region keys when usage is exported. The source owner can then resolve duplicate conflicts and gaps while the original records are available, before the dashboard has to withhold or explain them.

@@ -1,0 +1,47 @@
+import { buildSnapshot, UsageRangeError } from './data.js';
+
+// Sent on every response, static and API alike. The app loads only its own
+// scripts and styles, talks only to its own origin, and never frames anything.
+export const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    + "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; "
+    + "form-action 'none'; object-src 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+  'X-Frame-Options': 'DENY',
+};
+
+const jsonType = 'application/json; charset=utf-8';
+
+// One request handler for the Node server and the Netlify Function, so the two
+// deployments cannot answer the same URL differently.
+function usageJson(rawRows, requestUrl) {
+  const { searchParams } = new URL(requestUrl, 'http://localhost');
+  for (const name of ['from', 'to']) {
+    if (searchParams.getAll(name).length > 1) {
+      throw new UsageRangeError(`Supply ${name} at most once.`);
+    }
+  }
+  const from = searchParams.get('from') ?? undefined;
+  const to = searchParams.get('to') ?? undefined;
+  return buildSnapshot(rawRows, { from, to });
+}
+
+function jsonResponse(status, payload) {
+  return {
+    status,
+    headers: { 'Content-Type': jsonType, 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
+    body: JSON.stringify(payload),
+  };
+}
+
+export function createUsageResponse(rawRows, requestUrl) {
+  try {
+    return jsonResponse(200, usageJson(rawRows, requestUrl));
+  } catch (error) {
+    if (error instanceof UsageRangeError) return jsonResponse(400, { error: error.message });
+    console.error('Fleet Health could not serve usage data:', error);
+    return jsonResponse(500, { error: 'Usage data is unavailable.' });
+  }
+}
